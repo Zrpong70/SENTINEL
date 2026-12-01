@@ -15,11 +15,17 @@ import streamlit as st
 from huggingface_hub import hf_hub_download
 
 APP_NAME = "SENTINEL"
-APP_VERSION = "Alpha 0.3 — Experimental"
+APP_VERSION = "Alpha 0.4 — Experimental"
 MODEL_NAME = "DeepfakeGuard V2 · EfficientNet-B0 ONNX (baseline)"
 MODEL_REPO = "Samson5827/deepfakeguard-v2"
 MODEL_REVISION = "1ad78199be614e8aa1a3c32535127f246eaaf250"
 MODEL_FILE = "deepfakeguard_v2.onnx"
+FACE_DETECTOR_NAME = "YuNet 2023mar"
+FACE_DETECTOR_REPO = "opencv/face_detection_yunet"
+FACE_DETECTOR_FILE = "face_detection_yunet_2023mar.onnx"
+FACE_DETECTOR_REVISION = "main"
+FACE_DETECTOR_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+MAX_DETECTOR_SIDE = 1280
 SAMPLE_COUNT = 24
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 INPUT_SIZE = 224
@@ -27,16 +33,22 @@ MIN_VERDICT_FRAMES = 4
 MIN_FACE_SIDE_FOR_VERDICT = 64
 MIN_FACE_AREA_FOR_VERDICT = 0.01
 
-st.set_page_config(page_title="SENTINEL Alpha 0.3", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="SENTINEL Alpha 0.4", page_icon="🛡️", layout="wide")
 
 
 @st.cache_resource(show_spinner=False)
-def load_face_cascade() -> cv2.CascadeClassifier:
-    cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
-    cascade = cv2.CascadeClassifier(str(cascade_path))
-    if cascade.empty():
-        raise RuntimeError("OpenCV face detector could not be loaded")
-    return cascade
+def load_face_detector() -> cv2.FaceDetectorYN:
+    if not hasattr(cv2, "FaceDetectorYN"):
+        raise RuntimeError("OpenCV version does not include the YuNet face detector")
+    model_path = hf_hub_download(
+        repo_id=FACE_DETECTOR_REPO,
+        filename=FACE_DETECTOR_FILE,
+        revision=FACE_DETECTOR_REVISION,
+    )
+    digest = hashlib.sha256(Path(model_path).read_bytes()).hexdigest()
+    if digest != FACE_DETECTOR_SHA256:
+        raise RuntimeError("YuNet model checksum did not match the expected file")
+    return cv2.FaceDetectorYN.create(model_path, "", (320, 320), 0.6, 0.3, 5000)
 
 
 @st.cache_resource(show_spinner=False)
@@ -68,11 +80,33 @@ def _fourcc_name(value: float) -> str | None:
     return decoded or None
 
 
-def _largest_face(faces: np.ndarray) -> tuple[int, int, int, int] | None:
-    if len(faces) == 0:
-        return None
-    x, y, w, h = max(faces, key=lambda face: int(face[2]) * int(face[3]))
-    return int(x), int(y), int(w), int(h)
+def _detect_faces(
+    detector: cv2.FaceDetectorYN, frame: np.ndarray
+) -> list[tuple[tuple[int, int, int, int], float]]:
+    original_height, original_width = frame.shape[:2]
+    scale = min(1.0, MAX_DETECTOR_SIDE / max(original_width, original_height))
+    if scale < 1.0:
+        detect_frame = cv2.resize(
+            frame,
+            (max(1, round(original_width * scale)), max(1, round(original_height * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        detect_frame = frame
+    detect_height, detect_width = detect_frame.shape[:2]
+    detector.setInputSize((detect_width, detect_height))
+    _, faces = detector.detect(detect_frame)
+    if faces is None or len(faces) == 0:
+        return []
+
+    detected: list[tuple[tuple[int, int, int, int], float]] = []
+    for face in faces:
+        x, y, width, height = (int(round(float(value) / scale)) for value in face[:4])
+        left, top = max(0, x), max(0, y)
+        right, bottom = min(original_width, x + width), min(original_height, y + height)
+        if right > left and bottom > top:
+            detected.append(((left, top, right - left, bottom - top), float(face[-1])))
+    return detected
 
 
 def _crop_face_with_margin(
@@ -107,7 +141,7 @@ def _model_real_score(session: ort.InferenceSession, face_bgr: np.ndarray) -> fl
 def analyze_video(
     data: bytes,
     filename: str,
-    face_cascade: cv2.CascadeClassifier,
+    face_detector: cv2.FaceDetectorYN,
     model_session: ort.InferenceSession | None,
     sample_count: int = SAMPLE_COUNT,
 ) -> dict:
@@ -174,13 +208,12 @@ def analyze_video(
             if sample_delta is not None:
                 sample_delta_values.append(sample_delta)
 
-            detected = face_cascade.detectMultiScale(
-                gray,
-                scaleFactor=1.1,
-                minNeighbors=5,
-                minSize=(40, 40),
+            detected_faces = _detect_faces(face_detector, frame)
+            face_box, detector_confidence = (
+                max(detected_faces, key=lambda item: item[0][2] * item[0][3])
+                if detected_faces else (None, None)
             )
-            face_box = _largest_face(detected)
+            face_count = len(detected_faces)
             face_area_ratio = None
             face_sharpness = None
             p_real: float | None = None
@@ -189,7 +222,7 @@ def analyze_video(
             used_for_assessment = False
 
             if face_box is None:
-                quality_flags.append("ไม่พบใบหน้าด้านหน้าที่ตัวตรวจจับรองรับ")
+                quality_flags.append("ไม่พบใบหน้าที่ระบบตรวจจับได้ในภาพนี้")
             else:
                 x, y, face_width, face_height = face_box
                 face_area_ratio = float(face_width * face_height / max(width * height, 1))
@@ -197,8 +230,8 @@ def analyze_video(
                 if crop.size:
                     crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
                     face_sharpness = float(cv2.Laplacian(crop_gray, cv2.CV_64F).var())
-                if len(detected) > 1:
-                    quality_flags.append(f"พบ {len(detected)} ใบหน้า; โมเดลใช้ใบหน้าที่ใหญ่ที่สุด")
+                if face_count > 1:
+                    quality_flags.append(f"พบ {face_count} ใบหน้า; โมเดลใช้ใบหน้าที่ใหญ่ที่สุด")
                 if min(face_width, face_height) < 48:
                     quality_flags.append("ใบหน้ามีขนาดเล็ก ผลโมเดลอาจไม่น่าเชื่อถือ")
                 if face_area_ratio < 0.01:
@@ -231,8 +264,9 @@ def analyze_video(
                 "mean_difference_from_previous_sample_0_255": (
                     round(sample_delta, 3) if sample_delta is not None else None
                 ),
-                "face_count": int(len(detected)),
+                "face_count": int(face_count),
                 "largest_face_box_xywh": list(face_box) if face_box else None,
+                "largest_face_detector_confidence": round(detector_confidence, 5) if detector_confidence is not None else None,
                 "largest_face_area_ratio": round(face_area_ratio, 5) if face_area_ratio is not None else None,
                 "face_sharpness_laplacian_variance": (
                     round(face_sharpness, 3) if face_sharpness is not None else None
@@ -275,7 +309,7 @@ def analyze_video(
         warnings = [
             "เป็นโมเดลทดลองที่ฝึกจาก Celeb-DF v2 และมุ่งตรวจการสลับใบหน้า; อาจพลาดวิธีสร้างใหม่ การตัดต่อชนิดอื่น หรือวิดีโอที่ไม่เหมือนข้อมูลฝึก",
             "คะแนนของโมเดลไม่ใช่ความน่าจะเป็นที่ผ่านการปรับเทียบ และไม่ใช่หลักฐานยืนยันว่าไฟล์จริงหรือปลอม",
-            "การตรวจใบหน้าใช้ Haar cascade ซึ่งอาจพลาดใบหน้าด้านข้าง ใบหน้าถูกบัง หรือภาพที่เบลอ/บีบอัดมาก",
+            "ตัวหาใบหน้า YuNet อาจยังพลาดใบหน้าที่เล็ก ถูกบังมาก หรือภาพที่เบลอ/บีบอัดมาก",
             "รุ่นนี้ตรวจภาพเท่านั้น ไม่ได้ตรวจเสียง การซิงก์ปาก แหล่งที่มา หรือข้อมูล C2PA",
             "ค่าแสง ความคมชัด และความต่างระหว่างเฟรมเป็นข้อมูลประกอบ ไม่ได้ใช้ยืนยัน Deepfake",
         ]
@@ -322,6 +356,8 @@ def analyze_video(
                 "model_repo": MODEL_REPO,
                 "model_revision": MODEL_REVISION,
                 "scope": "face-swap manipulation in face crops; experimental research model",
+                "face_detector": FACE_DETECTOR_NAME,
+                "face_detector_model_sha256": FACE_DETECTOR_SHA256,
                 "frames_scored": len(fake_scores),
                 "frames_used_for_assessment": len(evidence_scores),
                 "minimum_frames_required": MIN_VERDICT_FRAMES,
@@ -394,9 +430,9 @@ div[data-testid="stAlert"] {border-radius:14px;}
 """, unsafe_allow_html=True)
 
 st.title("🛡️ SENTINEL")
-st.caption("ตรวจวิดีโอแบบเข้าใจง่าย · รุ่นทดลอง Alpha 0.3")
+st.caption("ตรวจวิดีโอแบบเข้าใจง่าย · รุ่นทดลอง Alpha 0.4")
 st.info(
-    "แอปจะสุ่มดูภาพจากคลิป 24 ช่วง แล้วให้โมเดลตรวจใบหน้าที่เห็นชัดพอ ผลเป็นเพียงสัญญาณให้ตรวจต่อ "
+    "แอปเลือกภาพ 24 ช่วงที่กระจายตลอดคลิป แล้วให้โมเดลตรวจใบหน้าที่เห็นชัดพอ ผลเป็นเพียงสัญญาณให้ตรวจต่อ "
     "ไม่ใช่คำยืนยันว่าเป็นคลิปจริงหรือปลอม และรุ่นนี้ยังไม่ตรวจเสียงหรือการซิงก์ปาก"
 )
 with st.expander("ความเป็นส่วนตัวและขอบเขตการตรวจ"):
@@ -423,14 +459,14 @@ if uploaded is not None:
     elif st.button("เริ่มตรวจวิเคราะห์", type="primary"):
         try:
             with st.spinner("กำลังตรวจภาพตัวอย่างและคัดเฉพาะใบหน้าที่ชัดพอ..."):
-                face_cascade = load_face_cascade()
+                face_detector = load_face_detector()
                 model_error = None
                 try:
                     model_session = load_deepfake_model()
                 except Exception:
                     model_session = None
                     model_error = "โหลดโมเดล Deepfake ไม่สำเร็จ; ระบบจะแสดงข้อมูลวิดีโอและเฟรมโดยไม่มีคะแนน AI"
-                result = analyze_video(data, uploaded.name, face_cascade, model_session)
+                result = analyze_video(data, uploaded.name, face_detector, model_session)
             st.session_state["sentinel_result"] = result
             if model_error:
                 st.warning(model_error)
@@ -472,7 +508,7 @@ if result:
     c3.metric("ใบหน้าที่ได้คะแนน", str(detection["frames_scored"]))
 
     st.write("### เฟรมที่ระบบดู")
-    st.caption("ระบบสุ่มจุดตัวอย่างตลอดคลิป คะแนนรายเฟรมเป็นข้อมูลประกอบ และภาพคุณภาพต่ำจะไม่ใช้สรุปผลรวม")
+    st.caption("ระบบเลือกจุดตัวอย่างกระจายตลอดคลิป คะแนนรายเฟรมเป็นข้อมูลประกอบ และภาพคุณภาพต่ำจะไม่ใช้สรุปผลรวม")
     scored_rows = [
         {
             "เวลา": row["time_seconds"],
