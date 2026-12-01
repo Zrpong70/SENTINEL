@@ -27,7 +27,8 @@ FACE_DETECTOR_REVISION = "main"
 FACE_DETECTOR_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 MAX_DETECTOR_SIDE = 1280
 SAMPLE_COUNT = 48
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_VIDEO_DURATION_SECONDS = 5 * 60
 INPUT_SIZE = 224
 MIN_VERDICT_FRAMES = 4
 MIN_FACE_SIDE_FOR_VERDICT = 64
@@ -165,6 +166,8 @@ def analyze_video(
         fourcc = _fourcc_name(cap.get(cv2.CAP_PROP_FOURCC))
         if frame_count <= 0:
             raise ValueError("ไม่พบจำนวนเฟรมที่อ่านได้ในไฟล์นี้")
+        if duration is not None and duration > MAX_VIDEO_DURATION_SECONDS:
+            raise ValueError("คลิปยาวเกิน 5 นาที; กรุณาเลือกคลิปสั้นกว่านี้สำหรับเดโมออนไลน์")
 
         indices = np.unique(
             np.linspace(0, frame_count - 1, num=min(sample_count, frame_count), dtype=int)
@@ -439,10 +442,16 @@ st.info(
     "ผลเป็นเพียงสัญญาณให้ตรวจต่อ "
     "ไม่ใช่คำยืนยันว่าเป็นคลิปจริงหรือปลอม และรุ่นนี้ยังไม่ตรวจเสียงหรือการซิงก์ปาก"
 )
+st.warning(
+    "ถ้าเปิดแอปนี้ผ่านเว็บไซต์ วิดีโอที่อัปโหลดจะถูกส่งไปประมวลผลบนเซิร์ฟเวอร์ของ Streamlit "
+    "ไฟล์ชั่วคราวถูกลบหลังวิเคราะห์ แต่รายงานจะอยู่ใน session ขณะเปิดใช้งาน "
+    "ใช้เฉพาะคลิปสาธิตที่ได้รับอนุญาตและไม่มีข้อมูลส่วนตัว"
+)
 with st.expander("ความเป็นส่วนตัวและขอบเขตการตรวจ"):
     st.write(
-        "เมื่อใช้เว็บ วิดีโอจะถูกส่งไปประมวลผลบนเซิร์ฟเวอร์ของแอป ระบบไม่ส่งวิดีโอไป Hugging Face "
-        "ไม่บันทึกวิดีโอหรือรายงานลง Supabase และลบไฟล์ชั่วคราวหลังวิเคราะห์ โปรดอัปโหลดเฉพาะวิดีโอที่มีสิทธิ์ใช้"
+        "เมื่อเปิดผ่านเว็บไซต์ วิดีโอถูกส่งไปประมวลผลบนเซิร์ฟเวอร์ของแอป และลบไฟล์ชั่วคราวหลังวิเคราะห์ "
+        "เมื่อรันบนคอมของคุณเอง วิดีโอจะประมวลผลในเครื่อง ระบบดาวน์โหลดเฉพาะไฟล์โมเดลจาก Hugging Face "
+        "ในการใช้งานครั้งแรก และไม่ส่งวิดีโอไปที่นั่น รุ่นนี้ไม่เก็บวิดีโอถาวรและไม่สร้างลิงก์แชร์รายงาน"
     )
     st.markdown(
         "โมเดลอ้างอิง: [DeepfakeGuard V2](https://huggingface.co/Samson5827/deepfakeguard-v2) "
@@ -452,14 +461,14 @@ with st.expander("ความเป็นส่วนตัวและขอ�
 uploaded = st.file_uploader(
     "เลือกวิดีโอที่คุณมีสิทธิ์ใช้งาน",
     type=["mp4", "mov", "avi", "mkv", "webm"],
-    max_upload_size=200,
+    max_upload_size=100,
 )
 
 if uploaded is not None:
     data = uploaded.getvalue()
     st.write(f"**ไฟล์ที่เลือก:** {uploaded.name} · {len(data) / (1024 * 1024):.1f} MB")
     if len(data) > MAX_UPLOAD_BYTES:
-        st.error("ไฟล์ใหญ่กว่า 200 MB; กรุณาเลือกไฟล์ที่เล็กกว่านี้")
+        st.error("ไฟล์ใหญ่กว่า 100 MB; กรุณาเลือกไฟล์ที่เล็กกว่าสำหรับเดโมออนไลน์")
     elif st.button("เริ่มตรวจวิเคราะห์", type="primary"):
         try:
             with st.spinner("กำลังตรวจภาพตัวอย่าง 48 ช่วงและคัดเฉพาะใบหน้าที่ชัดพอ..."):
@@ -587,3 +596,4 @@ st.divider()
 st.caption(
     "SENTINEL ช่วยคัดกรองเบื้องต้น คะแนนและการตรวจจับอาจคลาดเคลื่อน อย่าใช้ผลนี้กล่าวหาบุคคลหรือตัดสินว่าเรื่องใดเป็นข้อเท็จจริง"
 )
+
