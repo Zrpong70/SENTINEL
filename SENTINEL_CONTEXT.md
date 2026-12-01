@@ -15,9 +15,10 @@ Build a practical local prototype that analyzes short video media that may be ma
 - Use a local Streamlit interface, OpenCV for video processing, and PyTorch when a compatible model is selected.
 - The laptop has an RTX 4060 Laptop GPU with 8 GB VRAM and 16 GB RAM; CPU model is currently unknown.
 - Alpha 0.1 only reads metadata, hashes the file, samples frames, and measures basic brightness/sharpness. It does NOT detect Deepfakes.
-- Alpha 0.2 adds an experimental ONNX face-swap signal using the non-commercial DeepfakeGuard V2 model pinned to a Hugging Face commit. It also reports per-frame face/quality and video measurements. These results remain unvalidated on SENTINEL data; do not present them as calibrated probabilities or evidence of authenticity.
+- Alpha 0.2 added an experimental ONNX face-swap signal using the non-commercial DeepfakeGuard V2 model pinned to a Hugging Face commit.
+- Alpha 0.3 samples 24 frames, excludes low-quality face crops from aggregate assessment, and requires at least four usable frames with 70% directional agreement before returning an overall model signal. The model weights are unchanged; this is an inference-pipeline and reporting update, not proof of improved accuracy. Evaluate against labeled videos before claiming improvement.
 - The deployed Streamlit app uses Python 3.14, so the current detector uses ONNX Runtime CPU rather than a TensorFlow/PyTorch runtime that would require changing the deployed app's Python version.
-- Videos and analysis results are not written to Supabase in Alpha 0.2. The app processes an upload on its server, deletes the temporary video file, and keeps the result only in the user's current app session unless downloaded.
+- Videos and analysis results are not written to Supabase in Alpha 0.3. The app processes an upload on its server, deletes the temporary video file, and keeps the result only in the user's current app session unless downloaded.
 - Never claim authenticity or deepfake status from metadata, brightness, or sharpness alone.
 - Select a model only after checking its source, license, model weights, input assumptions, and reproducibility.
 

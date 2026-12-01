@@ -15,16 +15,19 @@ import streamlit as st
 from huggingface_hub import hf_hub_download
 
 APP_NAME = "SENTINEL"
-APP_VERSION = "Alpha 0.2 — Experimental"
-MODEL_NAME = "DeepfakeGuard V2 · EfficientNet-B0 ONNX"
+APP_VERSION = "Alpha 0.3 — Experimental"
+MODEL_NAME = "DeepfakeGuard V2 · EfficientNet-B0 ONNX (baseline)"
 MODEL_REPO = "Samson5827/deepfakeguard-v2"
 MODEL_REVISION = "1ad78199be614e8aa1a3c32535127f246eaaf250"
 MODEL_FILE = "deepfakeguard_v2.onnx"
-SAMPLE_COUNT = 12
+SAMPLE_COUNT = 24
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 INPUT_SIZE = 224
+MIN_VERDICT_FRAMES = 4
+MIN_FACE_SIDE_FOR_VERDICT = 64
+MIN_FACE_AREA_FOR_VERDICT = 0.01
 
-st.set_page_config(page_title="SENTINEL Alpha 0.2", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="SENTINEL Alpha 0.3", page_icon="🛡️", layout="wide")
 
 
 @st.cache_resource(show_spinner=False)
@@ -138,6 +141,7 @@ def analyze_video(
         contrast_values: list[float] = []
         sample_delta_values: list[float] = []
         fake_scores: list[float] = []
+        evidence_scores: list[float] = []
         previous_gray: np.ndarray | None = None
 
         for index in indices:
@@ -182,6 +186,7 @@ def analyze_video(
             p_real: float | None = None
             quality_flags: list[str] = []
             model_used = False
+            used_for_assessment = False
 
             if face_box is None:
                 quality_flags.append("ไม่พบใบหน้าด้านหน้าที่ตัวตรวจจับรองรับ")
@@ -204,8 +209,17 @@ def analyze_video(
                     quality_flags.append("โมเดลไม่พร้อมใช้งาน")
                 elif crop.size and min(face_width, face_height) >= 40:
                     p_real = _model_real_score(model_session, crop)
-                    fake_scores.append(1.0 - p_real)
+                    fake_score = 1.0 - p_real
+                    fake_scores.append(fake_score)
                     model_used = True
+                    good_face_size = min(face_width, face_height) >= MIN_FACE_SIDE_FOR_VERDICT
+                    good_face_area = face_area_ratio >= MIN_FACE_AREA_FOR_VERDICT
+                    good_face_focus = face_sharpness is not None and face_sharpness >= 25
+                    if good_face_size and good_face_area and good_face_focus:
+                        evidence_scores.append(fake_score)
+                        used_for_assessment = True
+                    else:
+                        quality_flags.append("คะแนนเฟรมนี้แสดงไว้เป็นข้อมูลประกอบ แต่ไม่ใช้สรุปผลรวม เพราะใบหน้าเล็กหรือภาพไม่ชัดพอ")
 
             samples.append({
                 "frame_index": int(index),
@@ -228,28 +242,35 @@ def analyze_video(
                     round(1.0 - p_real, 5) if p_real is not None else None
                 ),
                 "model_used": model_used,
+                "used_for_assessment": used_for_assessment,
                 "quality_flags": quality_flags,
             })
 
         if not brightness_values:
             raise ValueError("อ่านเฟรมตัวอย่างไม่สำเร็จ")
 
-        mean_fake = float(np.mean(fake_scores)) if fake_scores else None
+        mean_fake = float(np.mean(evidence_scores)) if evidence_scores else None
+        median_fake = float(np.median(evidence_scores)) if evidence_scores else None
+        fake_consensus = float(np.mean(np.asarray(evidence_scores) >= 0.55)) if evidence_scores else None
+        real_consensus = float(np.mean(np.asarray(evidence_scores) <= 0.45)) if evidence_scores else None
         if model_session is None:
             detector_status = "MODEL_UNAVAILABLE"
             detector_assessment = "ยังไม่มีคะแนนจากโมเดล; ตรวจได้เฉพาะข้อมูลวิดีโอและเฟรม"
-        elif len(fake_scores) < 3:
+        elif len(evidence_scores) < MIN_VERDICT_FRAMES:
             detector_status = "INSUFFICIENT_FACE_FRAMES"
-            detector_assessment = "ข้อมูลใบหน้าที่ใช้กับโมเดลมีไม่พอ จึงยังสรุปไม่ได้"
-        elif mean_fake is not None and 0.45 <= mean_fake <= 0.55:
+            detector_assessment = "ยังสรุปไม่ได้ เพราะมีภาพใบหน้าที่ชัดพอสำหรับประเมินไม่ครบ 4 เฟรม"
+        elif median_fake is not None and 0.45 <= median_fake <= 0.55:
             detector_status = "INCONCLUSIVE"
-            detector_assessment = "คะแนนเฉลี่ยอยู่ใกล้จุดกึ่งกลางของโมเดล จึงยังสรุปไม่ได้"
-        elif mean_fake is not None and mean_fake > 0.55:
+            detector_assessment = "ผลยังไม่ชัด เพราะคะแนนส่วนใหญ่อยู่ใกล้กึ่งกลาง"
+        elif median_fake is not None and fake_consensus is not None and median_fake > 0.55 and fake_consensus >= 0.7:
             detector_status = "MODEL_SIGNAL_MANIPULATED"
-            detector_assessment = "คะแนนของโมเดลโน้มเอียงไปทางใบหน้าที่ถูกปรับแต่ง"
-        else:
+            detector_assessment = "หลายเฟรมมีสัญญาณที่ควรตรวจต่อ"
+        elif median_fake is not None and real_consensus is not None and median_fake < 0.45 and real_consensus >= 0.7:
             detector_status = "MODEL_SIGNAL_NOT_MANIPULATED"
-            detector_assessment = "โมเดลนี้ไม่พบสัญญาณเด่นของการปรับแต่งใบหน้าในตัวอย่างที่อ่านได้"
+            detector_assessment = "ตัวอย่างที่ตรวจยังไม่พบสัญญาณเด่นจากโมเดล"
+        else:
+            detector_status = "INCONCLUSIVE"
+            detector_assessment = "ผลยังไม่ชัด เพราะคะแนนจากแต่ละเฟรมไม่ไปทางเดียวกัน"
 
         warnings = [
             "เป็นโมเดลทดลองที่ฝึกจาก Celeb-DF v2 และมุ่งตรวจการสลับใบหน้า; อาจพลาดวิธีสร้างใหม่ การตัดต่อชนิดอื่น หรือวิดีโอที่ไม่เหมือนข้อมูลฝึก",
@@ -258,8 +279,10 @@ def analyze_video(
             "รุ่นนี้ตรวจภาพเท่านั้น ไม่ได้ตรวจเสียง การซิงก์ปาก แหล่งที่มา หรือข้อมูล C2PA",
             "ค่าแสง ความคมชัด และความต่างระหว่างเฟรมเป็นข้อมูลประกอบ ไม่ได้ใช้ยืนยัน Deepfake",
         ]
-        if len(fake_scores) < 3:
-            warnings.append("มีเฟรมใบหน้าที่ให้คะแนนได้ต่ำกว่า 3 เฟรม; ควรถือผลโมเดลเป็นข้อมูลไม่เพียงพอ")
+        if len(evidence_scores) < MIN_VERDICT_FRAMES:
+            warnings.append(f"มีเฟรมคุณภาพเพียง {len(evidence_scores)} เฟรมที่ใช้สรุปผลได้; ต้องมีอย่างน้อย {MIN_VERDICT_FRAMES} เฟรม")
+        if evidence_scores and fake_consensus is not None and real_consensus is not None:
+            warnings.append("ถ้าคะแนนแต่ละเฟรมไม่เห็นตรงกัน ระบบจะไม่ฟันธง และแสดงผลว่า ‘ยังสรุปไม่ได้’")
 
         return {
             "project": APP_NAME,
@@ -300,17 +323,21 @@ def analyze_video(
                 "model_revision": MODEL_REVISION,
                 "scope": "face-swap manipulation in face crops; experimental research model",
                 "frames_scored": len(fake_scores),
+                "frames_used_for_assessment": len(evidence_scores),
+                "minimum_frames_required": MIN_VERDICT_FRAMES,
                 "mean_model_score_manipulated_not_calibrated": (
                     round(mean_fake, 5) if mean_fake is not None else None
                 ),
                 "median_model_score_manipulated_not_calibrated": (
-                    round(float(np.median(fake_scores)), 5) if fake_scores else None
+                    round(median_fake, 5) if median_fake is not None else None
                 ),
                 "share_of_scored_faces_above_0_5": (
-                    round(float(np.mean(np.asarray(fake_scores) >= 0.5)), 5)
-                    if fake_scores else None
+                    round(float(np.mean(np.asarray(evidence_scores) >= 0.5)), 5)
+                    if evidence_scores else None
                 ),
-                "score_note": "The model card reports an 0.5 threshold for face crops. SENTINEL uses a 0.45–0.55 guard band for inconclusive results; these are not calibrated probabilities.",
+                "frames_supporting_manipulation_signal": round(fake_consensus, 5) if fake_consensus is not None else None,
+                "frames_supporting_no_strong_signal": round(real_consensus, 5) if real_consensus is not None else None,
+                "score_note": "Model scores are not calibrated probabilities. SENTINEL summarizes the median of quality-screened face frames and reports a signal only when at least 70% of those frames agree.",
                 "limitations": warnings,
             },
             "sampled_frames": samples,
@@ -343,6 +370,7 @@ def _csv_bytes(result: dict) -> bytes:
         "model_score_real_not_calibrated",
         "model_score_manipulated_not_calibrated",
         "model_used",
+        "used_for_assessment",
         "quality_flags",
     ]
     output = io.StringIO(newline="")
@@ -355,21 +383,31 @@ def _csv_bytes(result: dict) -> bytes:
     return output.getvalue().encode("utf-8-sig")
 
 
+st.markdown("""
+<style>
+.block-container {max-width: 1180px; padding-top: 1.6rem; padding-bottom: 3rem;}
+[data-testid="stAppViewContainer"] {background: linear-gradient(180deg,#f3f7ff 0%,#fbfcff 300px,#ffffff 72%);}
+[data-testid="stMetric"] {background:#fff; border:1px solid #e5ebf5; border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(20,44,82,.045);}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px; border-color:#e3eaf4; background:rgba(255,255,255,.88);}
+div[data-testid="stAlert"] {border-radius:14px;}
+</style>
+""", unsafe_allow_html=True)
+
 st.title("🛡️ SENTINEL")
-st.caption("Evidence-based Deepfake Media Analysis System · Alpha 0.2 Experimental")
-st.warning(
-    "ตัวตรวจ AI นี้เป็นรุ่นทดลอง ตรวจเฉพาะสัญญาณการปรับแต่งใบหน้าแบบที่คล้ายข้อมูลฝึก "
-    "ผลไม่ใช่หลักฐานยืนยันว่าใครพูดหรือทำสิ่งใด และอาจผิดพลาดได้"
-)
+st.caption("ตรวจวิดีโอแบบเข้าใจง่าย · รุ่นทดลอง Alpha 0.3")
 st.info(
-    "วิดีโอจะถูกประมวลผลบนเซิร์ฟเวอร์ของแอปเพื่ออ่านเฟรม โมเดลถูกดาวน์โหลดจาก Hugging Face "
-    "แต่ระบบไม่ส่งวิดีโอไปที่ Hugging Face และไม่บันทึกวิดีโอหรือผลลง Supabase ในรุ่นนี้ "
-    "ไฟล์ชั่วคราวจะถูกลบหลังวิเคราะห์ โปรดใช้เฉพาะวิดีโอที่มีสิทธิ์และได้รับอนุญาต"
+    "แอปจะสุ่มดูภาพจากคลิป 24 ช่วง แล้วให้โมเดลตรวจใบหน้าที่เห็นชัดพอ ผลเป็นเพียงสัญญาณให้ตรวจต่อ "
+    "ไม่ใช่คำยืนยันว่าเป็นคลิปจริงหรือปลอม และรุ่นนี้ยังไม่ตรวจเสียงหรือการซิงก์ปาก"
 )
-st.markdown(
-    "โมเดลอ้างอิง: [DeepfakeGuard V2](https://huggingface.co/Samson5827/deepfakeguard-v2) "
-    "(research/non-commercial) · ใช้เพื่อการเรียนรู้และทดลอง ไม่ใช้ตัดสินบุคคลหรือเป็นหลักฐานทางกฎหมาย"
-)
+with st.expander("ความเป็นส่วนตัวและขอบเขตการตรวจ"):
+    st.write(
+        "เมื่อใช้เว็บ วิดีโอจะถูกส่งไปประมวลผลบนเซิร์ฟเวอร์ของแอป ระบบไม่ส่งวิดีโอไป Hugging Face "
+        "ไม่บันทึกวิดีโอหรือรายงานลง Supabase และลบไฟล์ชั่วคราวหลังวิเคราะห์ โปรดอัปโหลดเฉพาะวิดีโอที่มีสิทธิ์ใช้"
+    )
+    st.markdown(
+        "โมเดลอ้างอิง: [DeepfakeGuard V2](https://huggingface.co/Samson5827/deepfakeguard-v2) "
+        "(research/non-commercial) ใช้เพื่อการเรียนรู้และทดลองเท่านั้น"
+    )
 
 uploaded = st.file_uploader(
     "เลือกวิดีโอที่คุณมีสิทธิ์ใช้งาน",
@@ -379,12 +417,12 @@ uploaded = st.file_uploader(
 
 if uploaded is not None:
     data = uploaded.getvalue()
-    st.write(f"ไฟล์: **{uploaded.name}** · ขนาด: **{len(data):,} bytes**")
+    st.write(f"**ไฟล์ที่เลือก:** {uploaded.name} · {len(data) / (1024 * 1024):.1f} MB")
     if len(data) > MAX_UPLOAD_BYTES:
         st.error("ไฟล์ใหญ่กว่า 200 MB; กรุณาเลือกไฟล์ที่เล็กกว่านี้")
     elif st.button("เริ่มตรวจวิเคราะห์", type="primary"):
         try:
-            with st.spinner("กำลังโหลดโมเดลและตรวจเฟรมตัวอย่าง..."):
+            with st.spinner("กำลังตรวจภาพตัวอย่างและคัดเฉพาะใบหน้าที่ชัดพอ..."):
                 face_cascade = load_face_cascade()
                 model_error = None
                 try:
@@ -402,67 +440,80 @@ if uploaded is not None:
 
 result = st.session_state.get("sentinel_result")
 if result:
-    st.subheader("ผลการวิเคราะห์")
+    st.subheader("สรุปผล")
     detection = result["deepfake_detection"]
     video = result["video"]
     sampling = result["sampling"]
-    st.markdown(f"### {detection['assessment']}")
-    st.caption(
-        f"โมเดล: {detection['model']} · เฟรมใบหน้าที่ให้คะแนนได้: "
-        f"{detection['frames_scored']} · สถานะ: {detection['status']}"
+    verdict_copy = {
+        "MODEL_UNAVAILABLE": ("⚪", "ยังสรุปไม่ได้", "ตัวตรวจ AI เปิดไม่สำเร็จ จึงแสดงได้เฉพาะข้อมูลไฟล์และภาพตัวอย่าง"),
+        "INSUFFICIENT_FACE_FRAMES": ("🟡", "ข้อมูลยังไม่พอ", "มีภาพใบหน้าที่ชัดพอไม่ถึง 4 เฟรม จึงยังไม่สรุปผลจากโมเดล"),
+        "INCONCLUSIVE": ("🟡", "ผลยังไม่ชัด", "คะแนนจากหลายเฟรมไม่ไปทางเดียวกัน ควรตรวจแหล่งที่มาของคลิปเพิ่ม"),
+        "MODEL_SIGNAL_MANIPULATED": ("🟠", "มีสัญญาณที่ควรตรวจต่อ", "หลายเฟรมมีสัญญาณคล้ายการปรับแต่งใบหน้า แต่ผลนี้ยังไม่ใช่ข้อยืนยัน"),
+        "MODEL_SIGNAL_NOT_MANIPULATED": ("🔵", "ยังไม่พบสัญญาณเด่น", "ภาพตัวอย่างที่ตรวจยังไม่พบสัญญาณชัด การไม่พบสัญญาณไม่ได้ยืนยันว่าคลิปจริง"),
+    }
+    icon, simple_title, simple_explanation = verdict_copy.get(
+        detection["status"], ("⚪", "ยังสรุปไม่ได้", detection["assessment"])
     )
+    with st.container(border=True):
+        left, right = st.columns([2, 1])
+        left.markdown(f"## {icon} {simple_title}")
+        left.write(simple_explanation)
+        left.caption("ตัวตรวจนี้มองหาใบหน้าที่คล้ายการสลับใบหน้า ไม่ได้ตรวจเสียงหรือทุกชนิดของวิดีโอ AI")
+        right.metric("ภาพใบหน้าที่ใช้สรุป", f"{detection['frames_used_for_assessment']} / {sampling['requested_frames']} ภาพ")
+        right.caption(f"ต้องมีอย่างน้อย {detection['minimum_frames_required']} ภาพที่ชัดพอ ระบบจึงจะแสดงสัญญาณรวม")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("ความละเอียด", f"{video['width']} × {video['height']}")
-    c2.metric("FPS ตามข้อมูลไฟล์", f"{video['fps_reported_by_container']:.2f}")
-    c3.metric("จำนวนเฟรมตามข้อมูลไฟล์", f"{video['frame_count_reported_by_container']:,}")
     duration = video["duration_seconds_estimated"]
-    c4.metric("ระยะเวลาโดยประมาณ", f"{duration:.2f} วินาที" if duration is not None else "ไม่ทราบ")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("ความยาวคลิป", f"{duration / 60:.1f} นาที" if duration is not None else "ไม่ทราบ")
+    c2.metric("ภาพที่อ่านได้", f"{sampling['readable_frames']} จาก {sampling['requested_frames']}")
+    c3.metric("ใบหน้าที่ได้คะแนน", str(detection["frames_scored"]))
 
-    d1, d2, d3 = st.columns(3)
-    mean_fake = detection["mean_model_score_manipulated_not_calibrated"]
-    d1.metric("คะแนนโมเดลทางฝั่งปรับแต่ง", f"{mean_fake:.3f}" if mean_fake is not None else "ไม่มีคะแนน")
-    d2.metric("เฟรมที่อ่านได้", f"{sampling['readable_frames']} / {sampling['requested_frames']}")
-    d3.metric("เฟรมที่มีคะแนนโมเดล", str(detection["frames_scored"]))
-
-    st.write("**SHA-256 ของไฟล์**")
-    st.code(result["sha256"])
-
-    st.write("**คะแนนรายเฟรม**")
+    st.write("### เฟรมที่ระบบดู")
+    st.caption("ระบบสุ่มจุดตัวอย่างตลอดคลิป คะแนนรายเฟรมเป็นข้อมูลประกอบ และภาพคุณภาพต่ำจะไม่ใช้สรุปผลรวม")
     scored_rows = [
         {
-            "เวลา (วินาที)": row["time_seconds"],
-            "คะแนนสัญญาณปรับแต่ง*": row["model_score_manipulated_not_calibrated"],
-            "จำนวนใบหน้า": row["face_count"],
+            "เวลา": row["time_seconds"],
+            "คะแนนสัญญาณ*": row["model_score_manipulated_not_calibrated"],
+            "ใช้สรุปผล": "ใช้" if row.get("used_for_assessment") else "ไม่ใช้",
+            "ข้อสังเกต": "; ".join(row.get("quality_flags", [])) or "—",
         }
         for row in result["sampled_frames"]
         if row.get("model_score_manipulated_not_calibrated") is not None
     ]
     if scored_rows:
-        chart = [{"เวลา (วินาที)": r["เวลา (วินาที)"], "คะแนนสัญญาณปรับแต่ง*": r["คะแนนสัญญาณปรับแต่ง*"]} for r in scored_rows]
-        st.line_chart(chart, x="เวลา (วินาที)", y="คะแนนสัญญาณปรับแต่ง*")
-        st.caption("* เป็นคะแนนของโมเดลที่ยังไม่ได้ปรับเทียบ ไม่ใช่ความน่าจะเป็นว่าเป็น Deepfake")
+        chart = [{"เวลา (วินาที)": r["เวลา"], "คะแนนสัญญาณ*": r["คะแนนสัญญาณ*"]} for r in scored_rows]
+        st.line_chart(chart, x="เวลา (วินาที)", y="คะแนนสัญญาณ*")
+        st.caption("* คะแนน 0–1 ที่ยังไม่ได้ปรับเทียบ ไม่ใช่เปอร์เซ็นต์หรือความน่าจะเป็นว่าเป็น Deepfake")
 
     frame_table = []
     for row in result["sampled_frames"]:
+        if row.get("read_status") != "ok":
+            view_note = "อ่านภาพนี้ไม่สำเร็จ"
+        elif row.get("model_score_manipulated_not_calibrated") is None:
+            view_note = "ไม่พบใบหน้าที่โมเดลตรวจได้"
+        elif row.get("used_for_assessment"):
+            view_note = "ภาพชัดพอ ใช้ประกอบสรุป"
+        else:
+            view_note = "ภาพคุณภาพต่ำ ใช้เป็นข้อมูลประกอบเท่านั้น"
+        score = row.get("model_score_manipulated_not_calibrated")
+        signal = "—" if score is None else ("เอนไปทางปรับแต่ง" if score >= 0.55 else "ไม่เอนทางปรับแต่ง" if score <= 0.45 else "ก้ำกึ่ง")
+        seconds = row.get("time_seconds")
         frame_table.append({
-            "เฟรม": row["frame_index"],
-            "เวลา (วินาที)": row["time_seconds"],
-            "พบใบหน้า": row["face_count"],
-            "พื้นที่ใบหน้า (%)": round(row["largest_face_area_ratio"] * 100, 2) if row.get("largest_face_area_ratio") is not None else None,
-            "แสงเฉลี่ย": row.get("brightness_mean_0_255"),
-            "ความคมชัด": row.get("sharpness_laplacian_variance"),
-            "คะแนนปรับแต่ง*": row.get("model_score_manipulated_not_calibrated"),
-            "คุณภาพ/ข้อสังเกต": "; ".join(row.get("quality_flags", [])) or "—",
+            "ช่วงเวลา": f"{int(seconds // 60):02d}:{int(seconds % 60):02d}" if seconds is not None else "—",
+            "ใบหน้าที่พบ": row.get("face_count", 0),
+            "สัญญาณจากโมเดล": signal,
+            "นำไปสรุปผลไหม": "นำไปใช้" if row.get("used_for_assessment") else "ไม่ใช้",
+            "เหตุผล/ข้อสังเกต": "; ".join(row.get("quality_flags", [])) or view_note,
         })
     st.dataframe(frame_table, use_container_width=True, hide_index=True)
 
-    with st.expander("ดูรายละเอียดไฟล์และข้อจำกัด"):
+    with st.expander("รายละเอียดเพิ่มเติมสำหรับตรวจสอบ"):
         st.json({
             "video": video,
             "sampling_summary": sampling,
             "detector": detection,
             "storage": result["storage"],
+            "sha256": result["sha256"],
         })
         st.warning("\n".join(f"• {warning}" for warning in detection["limitations"]))
 
@@ -482,6 +533,5 @@ if result:
 
 st.divider()
 st.caption(
-    "SENTINEL เป็นเครื่องมือช่วยตรวจสอบเพื่อการศึกษา คะแนนโมเดลและค่าจากเฟรมอาจคลาดเคลื่อน "
-    "อย่าใช้ผลนี้ตัดสินบุคคลหรือยืนยันข้อเท็จจริง"
+    "SENTINEL ช่วยคัดกรองเบื้องต้น คะแนนและการตรวจจับอาจคลาดเคลื่อน อย่าใช้ผลนี้กล่าวหาบุคคลหรือตัดสินว่าเรื่องใดเป็นข้อเท็จจริง"
 )
