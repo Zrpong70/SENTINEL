@@ -439,6 +439,9 @@ if uploaded is not None:
             st.error(f"วิเคราะห์ไม่สำเร็จ: {exc}")
 
 result = st.session_state.get("sentinel_result")
+if result and result.get("version") != APP_VERSION:
+    st.info("รายงานที่ค้างอยู่มาจากรุ่นก่อน กรุณากด ‘เริ่มตรวจวิเคราะห์’ อีกครั้งเพื่อใช้วิธีประเมินรุ่นล่าสุด")
+    result = None
 if result:
     st.subheader("สรุปผล")
     detection = result["deepfake_detection"]
