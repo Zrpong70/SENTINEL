@@ -15,7 +15,7 @@ import streamlit as st
 from huggingface_hub import hf_hub_download
 
 APP_NAME = "SENTINEL"
-APP_VERSION = "Alpha 0.4 — Experimental"
+APP_VERSION = "Alpha 0.5 — Experimental"
 MODEL_NAME = "DeepfakeGuard V2 · EfficientNet-B0 ONNX (baseline)"
 MODEL_REPO = "Samson5827/deepfakeguard-v2"
 MODEL_REVISION = "1ad78199be614e8aa1a3c32535127f246eaaf250"
@@ -26,14 +26,14 @@ FACE_DETECTOR_FILE = "face_detection_yunet_2023mar.onnx"
 FACE_DETECTOR_REVISION = "main"
 FACE_DETECTOR_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 MAX_DETECTOR_SIDE = 1280
-SAMPLE_COUNT = 24
+SAMPLE_COUNT = 48
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 INPUT_SIZE = 224
 MIN_VERDICT_FRAMES = 4
 MIN_FACE_SIDE_FOR_VERDICT = 64
 MIN_FACE_AREA_FOR_VERDICT = 0.01
 
-st.set_page_config(page_title="SENTINEL Alpha 0.4", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="SENTINEL Alpha 0.5", page_icon="🛡️", layout="wide")
 
 
 @st.cache_resource(show_spinner=False)
@@ -287,6 +287,7 @@ def analyze_video(
         median_fake = float(np.median(evidence_scores)) if evidence_scores else None
         fake_consensus = float(np.mean(np.asarray(evidence_scores) >= 0.55)) if evidence_scores else None
         real_consensus = float(np.mean(np.asarray(evidence_scores) <= 0.45)) if evidence_scores else None
+        frames_with_face = sum(row.get("face_count", 0) > 0 for row in samples)
         if model_session is None:
             detector_status = "MODEL_UNAVAILABLE"
             detector_assessment = "ยังไม่มีคะแนนจากโมเดล; ตรวจได้เฉพาะข้อมูลวิดีโอและเฟรม"
@@ -337,6 +338,7 @@ def analyze_video(
             "sampling": {
                 "requested_frames": int(len(indices)),
                 "readable_frames": len(brightness_values),
+                "frames_with_detected_face": int(frames_with_face),
                 "sampling_method": "evenly spaced across the reported duration",
                 "brightness_mean_0_255": round(float(np.mean(brightness_values)), 3),
                 "brightness_min_0_255": round(float(np.min(brightness_values)), 3),
@@ -361,6 +363,7 @@ def analyze_video(
                 "frames_scored": len(fake_scores),
                 "frames_used_for_assessment": len(evidence_scores),
                 "minimum_frames_required": MIN_VERDICT_FRAMES,
+                "single_video_sufficient": True,
                 "mean_model_score_manipulated_not_calibrated": (
                     round(mean_fake, 5) if mean_fake is not None else None
                 ),
@@ -430,9 +433,10 @@ div[data-testid="stAlert"] {border-radius:14px;}
 """, unsafe_allow_html=True)
 
 st.title("🛡️ SENTINEL")
-st.caption("ตรวจวิดีโอแบบเข้าใจง่าย · รุ่นทดลอง Alpha 0.4")
+st.caption("ตรวจวิดีโอแบบเข้าใจง่าย · รุ่นทดลอง Alpha 0.5")
 st.info(
-    "แอปเลือกภาพ 24 ช่วงที่กระจายตลอดคลิป แล้วให้โมเดลตรวจใบหน้าที่เห็นชัดพอ ผลเป็นเพียงสัญญาณให้ตรวจต่อ "
+    "ใช้วิดีโอเพียงคลิปเดียวได้ ระบบจะเลือกภาพ 48 ช่วงที่กระจายตลอดคลิปเพื่อเพิ่มโอกาสพบใบหน้าชัดพอ "
+    "ผลเป็นเพียงสัญญาณให้ตรวจต่อ "
     "ไม่ใช่คำยืนยันว่าเป็นคลิปจริงหรือปลอม และรุ่นนี้ยังไม่ตรวจเสียงหรือการซิงก์ปาก"
 )
 with st.expander("ความเป็นส่วนตัวและขอบเขตการตรวจ"):
@@ -458,7 +462,7 @@ if uploaded is not None:
         st.error("ไฟล์ใหญ่กว่า 200 MB; กรุณาเลือกไฟล์ที่เล็กกว่านี้")
     elif st.button("เริ่มตรวจวิเคราะห์", type="primary"):
         try:
-            with st.spinner("กำลังตรวจภาพตัวอย่างและคัดเฉพาะใบหน้าที่ชัดพอ..."):
+            with st.spinner("กำลังตรวจภาพตัวอย่าง 48 ช่วงและคัดเฉพาะใบหน้าที่ชัดพอ..."):
                 face_detector = load_face_detector()
                 model_error = None
                 try:
@@ -485,30 +489,39 @@ if result:
     sampling = result["sampling"]
     verdict_copy = {
         "MODEL_UNAVAILABLE": ("⚪", "ยังสรุปไม่ได้", "ตัวตรวจ AI เปิดไม่สำเร็จ จึงแสดงได้เฉพาะข้อมูลไฟล์และภาพตัวอย่าง"),
-        "INSUFFICIENT_FACE_FRAMES": ("🟡", "ข้อมูลยังไม่พอ", "มีภาพใบหน้าที่ชัดพอไม่ถึง 4 เฟรม จึงยังไม่สรุปผลจากโมเดล"),
-        "INCONCLUSIVE": ("🟡", "ผลยังไม่ชัด", "คะแนนจากหลายเฟรมไม่ไปทางเดียวกัน ควรตรวจแหล่งที่มาของคลิปเพิ่ม"),
-        "MODEL_SIGNAL_MANIPULATED": ("🟠", "มีสัญญาณที่ควรตรวจต่อ", "หลายเฟรมมีสัญญาณคล้ายการปรับแต่งใบหน้า แต่ผลนี้ยังไม่ใช่ข้อยืนยัน"),
-        "MODEL_SIGNAL_NOT_MANIPULATED": ("🔵", "ยังไม่พบสัญญาณเด่น", "ภาพตัวอย่างที่ตรวจยังไม่พบสัญญาณชัด การไม่พบสัญญาณไม่ได้ยืนยันว่าคลิปจริง"),
+        "INCONCLUSIVE": ("🟡", "ผลยังไม่ชัด", "ภาพตัวอย่างให้สัญญาณไม่ตรงกัน ระบบจึงยังไม่เลือกข้าง ลองใช้คลิปต้นฉบับที่ชัดขึ้นและตรวจสอบแหล่งที่มาประกอบ"),
+        "MODEL_SIGNAL_MANIPULATED": ("🟠", "มีสัญญาณที่ควรตรวจต่อ", "หลายภาพมีสัญญาณที่อาจเกี่ยวกับการสลับใบหน้า แต่ผลนี้ยังยืนยันไม่ได้ว่าเป็น Deepfake"),
+        "MODEL_SIGNAL_NOT_MANIPULATED": ("🔵", "ยังไม่พบสัญญาณเด่น", "ภาพตัวอย่างที่ตรวจยังไม่พบสัญญาณชัด แต่ไม่ได้ยืนยันว่าคลิปเป็นของจริง"),
     }
-    icon, simple_title, simple_explanation = verdict_copy.get(
-        detection["status"], ("⚪", "ยังสรุปไม่ได้", detection["assessment"])
-    )
+    if detection["status"] == "INSUFFICIENT_FACE_FRAMES":
+        icon, simple_title = "🟡", "ภาพใบหน้าสำหรับสรุปยังไม่พอ"
+        simple_explanation = (
+            f"วิเคราะห์จากคลิปเดียวได้ครับ รอบนี้พบใบหน้า {sampling['frames_with_detected_face']} จาก "
+            f"{sampling['requested_frames']} ภาพตัวอย่าง และมีภาพชัดพอ {detection['frames_used_for_assessment']} ภาพ "
+            f"(ต้องมีอย่างน้อย {detection['minimum_frames_required']}) "
+            "ลองใช้ไฟล์ต้นฉบับที่ชัดขึ้น หรือคลิปที่เห็นใบหน้าใหญ่และสว่างกว่า"
+        )
+    else:
+        icon, simple_title, simple_explanation = verdict_copy.get(
+            detection["status"], ("⚪", "ยังสรุปไม่ได้", detection["assessment"])
+        )
     with st.container(border=True):
         left, right = st.columns([2, 1])
         left.markdown(f"## {icon} {simple_title}")
         left.write(simple_explanation)
-        left.caption("ตัวตรวจนี้มองหาใบหน้าที่คล้ายการสลับใบหน้า ไม่ได้ตรวจเสียงหรือทุกชนิดของวิดีโอ AI")
-        right.metric("ภาพใบหน้าที่ใช้สรุป", f"{detection['frames_used_for_assessment']} / {sampling['requested_frames']} ภาพ")
-        right.caption(f"ต้องมีอย่างน้อย {detection['minimum_frames_required']} ภาพที่ชัดพอ ระบบจึงจะแสดงสัญญาณรวม")
+        left.caption("ตัวตรวจนี้มองหาการสลับใบหน้า ไม่ได้ตรวจเสียงหรือวิดีโอ AI ทุกชนิด และผลไม่ใช่ข้อพิสูจน์")
+        right.metric("ภาพชัดพอที่ใช้สรุป", f"{detection['frames_used_for_assessment']} ภาพ")
+        right.caption(f"คลิปเดียวใช้ได้ · ต้องมีภาพชัดพออย่างน้อย {detection['minimum_frames_required']} ภาพ")
 
     duration = video["duration_seconds_estimated"]
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("ความยาวคลิป", f"{duration / 60:.1f} นาที" if duration is not None else "ไม่ทราบ")
-    c2.metric("ภาพที่อ่านได้", f"{sampling['readable_frames']} จาก {sampling['requested_frames']}")
-    c3.metric("ใบหน้าที่ได้คะแนน", str(detection["frames_scored"]))
+    c2.metric("ภาพที่ตรวจได้", f"{sampling['readable_frames']} / {sampling['requested_frames']}")
+    c3.metric("ภาพที่พบใบหน้า", str(sampling["frames_with_detected_face"]))
+    c4.metric("ภาพที่ได้คะแนน AI", str(detection["frames_scored"]))
 
     st.write("### เฟรมที่ระบบดู")
-    st.caption("ระบบเลือกจุดตัวอย่างกระจายตลอดคลิป คะแนนรายเฟรมเป็นข้อมูลประกอบ และภาพคุณภาพต่ำจะไม่ใช้สรุปผลรวม")
+    st.caption("ระบบเลือก 48 ช่วงกระจายตลอดคลิป คะแนนรายภาพเป็นข้อมูลประกอบ ภาพใบหน้าเล็กหรือไม่ชัดจะไม่ใช้สรุปผลรวม")
     scored_rows = [
         {
             "เวลา": row["time_seconds"],
@@ -522,7 +535,7 @@ if result:
     if scored_rows:
         chart = [{"เวลา (วินาที)": r["เวลา"], "คะแนนสัญญาณ*": r["คะแนนสัญญาณ*"]} for r in scored_rows]
         st.line_chart(chart, x="เวลา (วินาที)", y="คะแนนสัญญาณ*")
-        st.caption("* คะแนน 0–1 ที่ยังไม่ได้ปรับเทียบ ไม่ใช่เปอร์เซ็นต์หรือความน่าจะเป็นว่าเป็น Deepfake")
+        st.caption("* คะแนน 0–1 เป็นตัวเลขภายในโมเดล ไม่ใช่เปอร์เซ็นต์ความเสี่ยงหรือความแม่นยำ")
 
     frame_table = []
     for row in result["sampled_frames"]:
