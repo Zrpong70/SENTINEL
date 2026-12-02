@@ -428,11 +428,10 @@ def _csv_bytes(result: dict) -> bytes:
 st.markdown("""
 <style>
 .block-container {max-width: 1180px; padding: 1.35rem 1.5rem 3rem;}
-[data-testid="stAppViewContainer"] {background: radial-gradient(ellipse at top, #17243a 0%, #0b1220 520px, #080d16 100%);}
-[data-testid="stHeader"] {background: rgba(8,13,22,.82);}
-[data-testid="stMetric"] {background:#111c2e; border:1px solid #2a3a52; border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(0,0,0,.18);}
-[data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px; border-color:#2a3a52; background:rgba(17,28,46,.78);}
-[data-testid="stFileUploader"] section {background:#111c2e; border:1px solid #2a3a52; border-radius:14px;}
+[data-testid="stAppViewContainer"] {min-height: 100vh;}
+[data-testid="stMetric"] {border:1px solid rgba(128,143,164,.30); border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(0,0,0,.08);}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px;}
+[data-testid="stFileUploader"] section {border-radius:14px;}
 [data-testid="stDataFrame"] {max-width:100%; overflow-x:auto;}
 div[data-testid="stAlert"] {border-radius:14px;}
 
