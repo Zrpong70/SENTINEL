@@ -427,11 +427,32 @@ def _csv_bytes(result: dict) -> bytes:
 
 st.markdown("""
 <style>
-.block-container {max-width: 1180px; padding-top: 1.6rem; padding-bottom: 3rem;}
-[data-testid="stAppViewContainer"] {background: linear-gradient(180deg,#f3f7ff 0%,#fbfcff 300px,#ffffff 72%);}
-[data-testid="stMetric"] {background:#fff; border:1px solid #e5ebf5; border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(20,44,82,.045);}
-[data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px; border-color:#e3eaf4; background:rgba(255,255,255,.88);}
+.block-container {max-width: 1180px; padding: 1.35rem 1.5rem 3rem;}
+[data-testid="stAppViewContainer"] {background: radial-gradient(ellipse at top, #17243a 0%, #0b1220 520px, #080d16 100%);}
+[data-testid="stHeader"] {background: rgba(8,13,22,.82);}
+[data-testid="stMetric"] {background:#111c2e; border:1px solid #2a3a52; border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(0,0,0,.18);}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:16px; border-color:#2a3a52; background:rgba(17,28,46,.78);}
+[data-testid="stFileUploader"] section {background:#111c2e; border:1px solid #2a3a52; border-radius:14px;}
+[data-testid="stDataFrame"] {max-width:100%; overflow-x:auto;}
 div[data-testid="stAlert"] {border-radius:14px;}
+
+@media (max-width: 640px) {
+  .block-container {padding: 1rem .85rem 2rem;}
+  h1 {font-size: 1.8rem !important; line-height: 1.2 !important;}
+  h2 {font-size: 1.35rem !important; line-height: 1.3 !important;}
+  [data-testid="stHorizontalBlock"] {flex-wrap: wrap; gap: .65rem;}
+  [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+    flex: 1 1 100% !important;
+    min-width: 100% !important;
+    width: 100% !important;
+  }
+  [data-testid="stMetric"] {padding: .8rem .9rem;}
+  [data-testid="stMetricValue"] {font-size: 1.35rem;}
+  [data-testid="stFileUploader"] section {padding: .8rem;}
+  [data-testid="stDownloadButton"] button,
+  .stButton button {width: 100%; min-height: 2.75rem;}
+  [data-testid="stDataFrame"] {overflow-x: auto;}
+}
 </style>
 """, unsafe_allow_html=True)
 
