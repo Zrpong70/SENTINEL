@@ -1,7 +1,18 @@
 [theme]
-base = "dark"
+font = "sans serif"
+
+[theme.light]
+primaryColor = "#2F6FEB"
+backgroundColor = "#F7F9FC"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#172033"
+borderColor = "#D6DFEA"
+showWidgetBorder = true
+
+[theme.dark]
 primaryColor = "#60A5FA"
 backgroundColor = "#0B1220"
 secondaryBackgroundColor = "#111C2E"
 textColor = "#E6EDF7"
-font = "sans serif"
+borderColor = "#2A3A52"
+showWidgetBorder = true
