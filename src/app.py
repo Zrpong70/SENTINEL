@@ -509,6 +509,53 @@ if result and result.get("version") != APP_VERSION:
 if result:
     st.divider()
     st.header("ผลตรวจ")
+    split = result["ai_video_signal"]
+    credentials = result["content_credentials"]
+    generation = split.get("ai_generation_signal") or {
+        "status": "model_unavailable",
+        "label": "ยังประเมินวิดีโอที่สร้างด้วย AI ไม่ได้",
+        "reason": "ไม่มีผลจากตัวจำแนก AI",
+    }
+
+    st.subheader("วิดีโอนี้สร้างด้วย AI หรือไม่")
+    if generation.get("ai_generated_percent") is not None:
+        ai_pct = generation["ai_generated_percent"]
+        real_pct = generation["real_video_percent"]
+        st.markdown(
+            f"""
+            <div style="border:1px solid var(--primary-color); border-radius:16px;
+                        padding:1.35rem 1.5rem; margin:.5rem 0 1rem;
+                        background:var(--secondary-background-color);">
+              <div style="font-size:1.05rem; opacity:.82;">โอกาสโดยประมาณที่สร้างด้วย AI ทั้งคลิป</div>
+              <div style="font-size:clamp(3.4rem, 11vw, 6rem); font-weight:800;
+                          line-height:1.05; letter-spacing:-.04em; margin:.2rem 0;">
+                {ai_pct:.1f}%
+              </div>
+              <div style="font-size:1rem; opacity:.82;">แนวโน้มคลิปจริง {real_pct:.1f}%</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if generation.get("status") == "ai_signal_detected":
+            st.warning(generation["label"])
+        else:
+            st.info(generation.get("label", "ผลคัดกรอง AI"))
+        if generation.get("reason"):
+            st.caption(generation["reason"])
+        threshold_score = generation.get("threshold")
+        threshold_ai_pct = generation.get("threshold_ai_percent")
+        if threshold_score is not None and threshold_ai_pct is not None:
+            st.caption(
+                f"เกณฑ์พบสัญญาณ AI เด่น: คะแนนดิบ ≥ {threshold_score:.3f} "
+                f"(ประมาณ {threshold_ai_pct:.1f}% บน benchmark). ต่ำกว่าเกณฑ์หมายถึงยังไม่พบสัญญาณเด่น "
+                "ไม่ใช่การยืนยันว่าเป็นคลิปจริง."
+            )
+        st.caption("เปอร์เซ็นต์เทียบชุด benchmark สาธารณะ; ไม่ใช่ความน่าจะเป็นจริงในทุกบริบท และไม่ครอบคลุมการตัดต่อทั่วไปหรือการแก้ AI บางช่วง")
+    else:
+        st.info(generation.get("label", "ยังประเมินไม่ได้"))
+        if generation.get("reason"):
+            st.caption(generation["reason"])
+
     editing = result.get("editing_assessment") or _assess_editing(result.get("content_credentials", {}))
     st.subheader("มีหลักฐานประวัติการแก้ไขหรือไม่")
     if editing["status"] == "recorded_edit":
@@ -520,41 +567,6 @@ if result:
     else:
         st.info(editing["label"])
         st.caption(editing["reason"])
-
-    split = result["ai_video_signal"]
-    credentials = result["content_credentials"]
-
-    st.subheader("วิดีโอนี้สร้างด้วย AI หรือไม่")
-    generation = split.get("ai_generation_signal") or {
-        "status": "model_unavailable",
-        "label": "ยังประเมินวิดีโอที่สร้างด้วย AI ไม่ได้",
-        "reason": "ไม่มีผลจากตัวจำแนก AI",
-    }
-    if generation.get("status") == "ai_signal_detected":
-        st.warning(generation["label"])
-        st.caption(generation.get("reason", ""))
-    elif generation.get("status") == "no_strong_ai_signal":
-        st.info(generation["label"])
-        st.caption(generation.get("reason", ""))
-    else:
-        st.info(generation.get("label", "ยังประเมินไม่ได้"))
-        if generation.get("reason"):
-            st.caption(generation["reason"])
-    if generation.get("ai_generated_percent") is not None:
-        ai_pct = generation["ai_generated_percent"]
-        real_pct = generation["real_video_percent"]
-        ai_column, real_column = st.columns(2)
-        ai_column.metric("แนวโน้ม AI สร้างทั้งคลิป", f"{ai_pct:.1f}%")
-        real_column.metric("แนวโน้มคลิปจริง", f"{real_pct:.1f}%")
-        threshold_score = generation.get("threshold")
-        threshold_ai_pct = generation.get("threshold_ai_percent")
-        if threshold_score is not None and threshold_ai_pct is not None:
-            st.caption(
-                f"เกณฑ์พบสัญญาณ AI เด่น: คะแนนดิบ ≥ {threshold_score:.3f} "
-                f"(ประมาณ {threshold_ai_pct:.1f}% บน benchmark). ต่ำกว่าเกณฑ์หมายถึงยังไม่พบสัญญาณเด่น "
-                "ไม่ใช่การยืนยันว่าเป็นคลิปจริง."
-            )
-        st.caption("เปอร์เซ็นต์เทียบชุด benchmark สาธารณะ; ไม่ใช่ความน่าจะเป็นจริงในทุกบริบท และไม่ครอบคลุมการตัดต่อทั่วไปหรือการแก้ AI บางช่วง")
 
     st.subheader("มีการแก้บางส่วนด้วย AI หรือไม่")
     st.info("ยังตรวจจับการแก้เฉพาะบางส่วนด้วย AI ไม่ได้ โมเดลปัจจุบันประเมินเฉพาะวิดีโอที่สร้างด้วย AI ทั้งคลิป")
