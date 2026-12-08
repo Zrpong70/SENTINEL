@@ -18,6 +18,27 @@ SAMPLE_COUNT = 16
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_VIDEO_DURATION_SECONDS = 5 * 60
 MODEL_NAME = "SPLIT · MobileNetV3-Large (training-free scoring)"
+C2PA_EDIT_ACTIONS = {
+    "c2pa.addedText",
+    "c2pa.adjustedColor",
+    "c2pa.changedSpeed",
+    "c2pa.color_adjustments",
+    "c2pa.cropped",
+    "c2pa.deleted",
+    "c2pa.drawing",
+    "c2pa.dubbed",
+    "c2pa.edited",
+    "c2pa.filtered",
+    "c2pa.mixed",
+    "c2pa.modified",
+    "c2pa.orientation",
+    "c2pa.placed",
+    "c2pa.remixed",
+    "c2pa.removed",
+    "c2pa.resized",
+    "c2pa.translated",
+    "c2pa.trimmed",
+}
 
 st.set_page_config(page_title="SENTINEL", page_icon="🛡️", layout="wide")
 
@@ -132,7 +153,8 @@ def _inspect_c2pa(path: str) -> dict:
         manifest = manifests.get(active_id, {}) if active_id else {}
         actions = []
         for assertion in manifest.get("assertions", []) or []:
-            if str(assertion.get("label", "")).endswith("actions"):
+            label = str(assertion.get("label", ""))
+            if label.endswith("actions") or label.endswith("actions.v2"):
                 data = assertion.get("data") or {}
                 for action in data.get("actions", []) or []:
                     actions.append({
@@ -168,6 +190,35 @@ def _inspect_c2pa(path: str) -> dict:
             ),
             "error": None if absent else message[:240],
         }
+
+
+def _assess_editing(credentials: dict) -> dict:
+    """Report recorded edit history without treating missing credentials as proof."""
+    recorded_actions = [
+        action.get("action")
+        for action in credentials.get("actions", [])
+        if action.get("action") in C2PA_EDIT_ACTIONS
+    ]
+    if credentials.get("status") == "found" and recorded_actions:
+        return {
+            "status": "recorded_edit",
+            "label": "พบประวัติการแก้ไข",
+            "reason": "Content Credentials บันทึกการเปลี่ยนแปลงไว้; ผลนี้ยืนยันเฉพาะประวัติที่มีการบันทึก",
+            "actions": recorded_actions,
+        }
+    if credentials.get("status") == "found_with_notes" and recorded_actions:
+        return {
+            "status": "unverified_edit_record",
+            "label": "พบรายการแก้ไข แต่ยืนยันประวัติไม่ได้",
+            "reason": "Content Credentials มีข้อสังเกตในการตรวจ จึงยังยืนยันรายการนี้ไม่ได้",
+            "actions": recorded_actions,
+        }
+    return {
+        "status": "inconclusive",
+        "label": "ยังยืนยันไม่ได้",
+        "reason": "ไม่พบประวัติการแก้ไขที่ยืนยันได้; คะแนนภาพ SPLIT ใช้ตัดสินว่าคลิปถูกตัดต่อหรือไม่ไม่ได้",
+        "actions": [],
+    }
 
 
 def analyze_video(
@@ -250,6 +301,7 @@ def analyze_video(
                     "error": str(exc).strip()[:240],
                 }
 
+        credentials = _inspect_c2pa(temp_path)
         return {
             "project": APP_NAME,
             "version": APP_VERSION,
@@ -276,7 +328,8 @@ def analyze_video(
                 "interpretation": "คะแนนดิบของสัญญาณภาพ ไม่ใช่เปอร์เซ็นต์หรือความน่าจะเป็น; รุ่นนี้ยังไม่ได้ปรับเกณฑ์ให้เหมาะกับคลิปทั่วไป",
                 "scope": "ตรวจรูปแบบภาพและความต่อเนื่องระหว่างเฟรม ไม่วิเคราะห์ใบหน้า",
             },
-            "content_credentials": _inspect_c2pa(temp_path),
+            "content_credentials": credentials,
+            "editing_assessment": _assess_editing(credentials),
             "sampled_frames": sampled_frames,
             "storage": {
                 "video_saved": False,
@@ -357,6 +410,18 @@ if result and result.get("version") != APP_VERSION:
 if result:
     st.divider()
     st.header("ผลตรวจ")
+    editing = result.get("editing_assessment") or _assess_editing(result.get("content_credentials", {}))
+    st.subheader("มีประวัติการตัดต่อหรือไม่")
+    if editing["status"] == "recorded_edit":
+        st.warning(editing["label"])
+        st.caption(editing["reason"])
+    elif editing["status"] == "unverified_edit_record":
+        st.warning(editing["label"])
+        st.caption(editing["reason"])
+    else:
+        st.info(editing["label"])
+        st.caption(editing["reason"])
+
     split = result["ai_video_signal"]
     credentials = result["content_credentials"]
 

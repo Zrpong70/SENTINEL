@@ -197,6 +197,23 @@ class SentinelPipelineTests(unittest.TestCase):
         csv_rows = list(csv.DictReader(io.StringIO(app._csv_bytes(result).decode("utf-8-sig"))))
         self.assertEqual(len(csv_rows), 4)
 
+    def test_editing_assessment_uses_only_recorded_c2pa_actions(self):
+        recorded = app._assess_editing({
+            "status": "found",
+            "actions": [{"action": "c2pa.cropped"}],
+        })
+        missing = app._assess_editing({"status": "not_found", "actions": []})
+        unverified = app._assess_editing({
+            "status": "found_with_notes",
+            "actions": [{"action": "c2pa.edited"}],
+        })
+
+        self.assertEqual(recorded["status"], "recorded_edit")
+        self.assertEqual(recorded["label"], "พบประวัติการแก้ไข")
+        self.assertEqual(missing["status"], "inconclusive")
+        self.assertIn("คะแนนภาพ SPLIT ใช้ตัดสิน", missing["reason"])
+        self.assertEqual(unverified["status"], "unverified_edit_record")
+
     def test_temporary_video_file_is_deleted_after_success(self):
         created_paths = []
         original_factory = tempfile.NamedTemporaryFile
