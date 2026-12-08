@@ -14,11 +14,11 @@ Build a practical local prototype that analyzes short video media that may be ma
 - Start with short videos; use pretrained detector(s), do not train a large model from scratch.
 - Use a local Streamlit interface, OpenCV for video processing, and PyTorch when a compatible model is selected.
 - The laptop has an RTX 4060 Laptop GPU with 8 GB VRAM and 16 GB RAM; CPU model is currently unknown.
-- Alpha 0.1 only reads metadata, hashes the file, samples frames, and measures basic brightness/sharpness. It does NOT detect Deepfakes.
-- Alpha 0.2 added an experimental ONNX face-swap signal using the non-commercial DeepfakeGuard V2 model pinned to a Hugging Face commit.
-- Alpha 0.5 samples up to 48 evenly spaced frames from a single video and uses OpenCV YuNet 2023mar for face detection (233 KB, checksum-verified). The DeepfakeGuard V2 classifier weights and crop margin are unchanged; low-quality faces remain excluded from aggregate assessment, which requires at least four usable frames with 70% directional agreement. Reports explain the face/frame counts when evidence is insufficient. This improves temporal coverage and report clarity but does not prove higher classifier accuracy; evaluate across labeled real and manipulated videos before claiming a target such as 80–90%.
-- The deployed Streamlit app uses Python 3.14, so the current detector uses ONNX Runtime CPU rather than a TensorFlow/PyTorch runtime that would require changing the deployed app's Python version.
-- Videos and analysis results are not written to Supabase in Alpha 0.3. The app processes an upload on its server, deletes the temporary video file, and keeps the result only in the user's current app session unless downloaded.
+- Current repository version: Alpha 0.6. It samples up to 16 frames, reports metadata and SHA-256, computes a raw SPLIT-style signal from pretrained MobileNetV3 features without face analysis, optionally reads C2PA Content Credentials, and exports JSON/CSV.
+- Alpha 0.6 does not produce a REAL/FAKE or authenticity decision, calibrated probability, ESCS scores, or Supabase history. `model_unavailable`, `insufficient_frames`, and `inference_failed` describe analysis availability only.
+- The model score and TTR/LSMI signals have not been calibrated or validated on a labeled SENTINEL dataset. Do not infer authenticity from a low score or from metadata, brightness, or sharpness.
+- The app processes uploads on its server, deletes the temporary video file, and retains the result in the current Streamlit session unless downloaded.
+- `AI_HANDOFF.md` and `docs/TEST_PLAN_ALPHA.md` should reflect this Alpha 0.6 scope; older Alpha 0.1–0.5 descriptions are historical, not the current implementation.
 - Never claim authenticity or deepfake status from metadata, brightness, or sharpness alone.
 - Select a model only after checking its source, license, model weights, input assumptions, and reproducibility.
 

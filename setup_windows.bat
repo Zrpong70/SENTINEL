@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo === SENTINEL Alpha 0.1 setup ===
+echo === SENTINEL Alpha 0.6 setup ===
 py -3.12 --version
 if errorlevel 1 (
   echo Python 3.12 not found. Install Python 3.12 x64 and enable Add Python to PATH.

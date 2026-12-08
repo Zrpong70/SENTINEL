@@ -3,13 +3,11 @@
 You are helping develop the SENTINEL school research project. Read `SENTINEL_CONTEXT.md` first.
 
 ## Current state
-Alpha 0.1 is a local Streamlit app that:
-- accepts video uploads,
-- reads basic video metadata,
-- computes SHA-256,
-- samples frames and measures brightness/sharpness,
-- exports JSON.
-It has NO deepfake detection model.
+The repository is Alpha 0.6. `src/app.py` is a Streamlit video screening prototype that reads metadata, samples up to 16 frames, computes SHA-256, reports basic brightness/sharpness, calculates a raw SPLIT-style signal with pretrained MobileNetV3 features, inspects C2PA when available, and exports JSON/CSV.
+
+It does not produce an authenticity/manipulation decision, calibrated probability, ESCS result, or Supabase history. A missing SPLIT score is an analysis limitation, not evidence that a clip is authentic or manipulated. Its status is `model_unavailable`, `insufficient_frames`, or `inference_failed`.
+
+There are currently no automated tests in `tests/`; the directory is a placeholder. Treat the test plan as planned work, not completed validation.
 
 ## Rules for your work
 1. Do not claim a model or feature exists unless the code and tests confirm it.
@@ -22,4 +20,4 @@ It has NO deepfake detection model.
 8. Preserve privacy: do not upload private media or commit datasets to GitHub.
 
 ## Immediate next task
-Review Alpha 0.1 code for correctness and propose the next smallest milestone: choose and validate one pretrained video/image deepfake detector suitable for local inference. Do not implement an unverified model.
+Validate the Alpha 0.6 pipeline and the SPLIT-style implementation against the official method, then add tests for frame sampling, status reporting, C2PA handling, exports, and temporary-file cleanup. Do not add decision thresholds or claim detector accuracy without labeled, permissioned evaluation.

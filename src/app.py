@@ -26,6 +26,12 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def format_file_size(size_bytes: int) -> str:
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
+
+
 def _fourcc_name(value: float) -> str | None:
     code = int(value or 0)
     if code == 0:
@@ -51,6 +57,14 @@ def load_split_detector():
 
 
 def _split_score(model, frames_rgb: list[np.ndarray]) -> dict:
+    if len(frames_rgb) < 3:
+        return {
+            "status": "insufficient_frames",
+            "score": None,
+            "frames_scored": len(frames_rgb),
+            "minimum_frames_required": 3,
+        }
+
     import torch
 
     normalized = []
@@ -75,9 +89,6 @@ def _split_score(model, frames_rgb: list[np.ndarray]) -> dict:
             feature_maps = feature_maps[-1]
         # The last MobileNet feature map is converted to patch tokens [time, patches, channels].
         patches = feature_maps.permute(0, 2, 3, 1).reshape(feature_maps.shape[0], -1, feature_maps.shape[1])
-
-        if patches.shape[0] < 3:
-            return {"status": "insufficient_frames", "score": None}
 
         diffs_1 = patches[1:] - patches[:-1]
         length_1 = torch.linalg.vector_norm(diffs_1, ord=2, dim=-1).sum(dim=0)
@@ -159,7 +170,13 @@ def _inspect_c2pa(path: str) -> dict:
         }
 
 
-def analyze_video(data: bytes, filename: str, model=None) -> dict:
+def analyze_video(
+    data: bytes,
+    filename: str,
+    model=None,
+    model_error: str | None = None,
+    model_loader=None,
+) -> dict:
     suffix = Path(filename).suffix or ".mp4"
     temp_path = None
     cap = None
@@ -209,13 +226,29 @@ def analyze_video(data: bytes, filename: str, model=None) -> dict:
                 "brightness_mean_0_255": round(brightness[-1], 2),
                 "sharpness_laplacian_variance": round(sharpness[-1], 2),
             })
-        if not frames_rgb:
-            raise ValueError("อ่านภาพตัวอย่างจากคลิปไม่สำเร็จ")
-
-        if model is None:
-            split_result = {"status": "model_unavailable", "score": None}
-        else:
+        if len(frames_rgb) < 3:
             split_result = _split_score(model, frames_rgb)
+        elif model is None and model_loader is not None:
+            try:
+                model = model_loader()
+            except Exception as exc:
+                model_error = str(exc).strip()[:240]
+
+        if len(frames_rgb) >= 3 and model is None:
+            split_result = {
+                "status": "model_unavailable",
+                "score": None,
+                "error": model_error,
+            }
+        elif len(frames_rgb) >= 3:
+            try:
+                split_result = _split_score(model, frames_rgb)
+            except Exception as exc:
+                split_result = {
+                    "status": "inference_failed",
+                    "score": None,
+                    "error": str(exc).strip()[:240],
+                }
 
         return {
             "project": APP_NAME,
@@ -232,8 +265,10 @@ def analyze_video(data: bytes, filename: str, model=None) -> dict:
                 "duration_seconds_estimated": round(duration, 3) if duration is not None else None,
                 "codec_fourcc_reported_by_opencv": _fourcc_name(cap.get(cv2.CAP_PROP_FOURCC)),
                 "sampled_frames": len(frames_rgb),
-                "brightness_mean_0_255": round(float(np.mean(brightness)), 2),
-                "sharpness_mean": round(float(np.mean(sharpness)), 2),
+                "sampled_frames_requested": len(indices),
+                "sampled_frame_failures": len(indices) - len(frames_rgb),
+                "brightness_mean_0_255": round(float(np.mean(brightness)), 2) if brightness else None,
+                "sharpness_mean": round(float(np.mean(sharpness)), 2) if sharpness else None,
             },
             "ai_video_signal": {
                 "model": MODEL_NAME,
@@ -307,23 +342,20 @@ uploaded = st.file_uploader(
 )
 if uploaded is not None:
     data = uploaded.getvalue()
-    st.write(f"**ไฟล์:** {uploaded.name} · {len(data) / (1024 * 1024):.1f} MB")
+    st.write(f"**ไฟล์:** {uploaded.name} · {format_file_size(len(data))}")
     if len(data) > MAX_UPLOAD_BYTES:
         st.error("ไฟล์ใหญ่เกิน 100 MB")
-    elif st.button("เริ่มตรวจคลิป", type="primary", use_container_width=True):
-        model = None
-        model_error = None
-        try:
+    elif st.button("เริ่มตรวจคลิป", type="primary", width="stretch"):
+        st.session_state.pop("sentinel_result", None)
+
+        def load_model_with_spinner():
             with st.spinner("กำลังเตรียมตัวตรวจภาพครั้งแรก..."):
-                model = load_split_detector()
-        except Exception as exc:
-            model_error = str(exc)[:180]
+                return load_split_detector()
+
         try:
             with st.spinner("กำลังอ่านข้อมูลคลิป ตรวจประวัติไฟล์ และวิเคราะห์ภาพตัวอย่าง..."):
-                result = analyze_video(data, uploaded.name, model)
+                result = analyze_video(data, uploaded.name, model_loader=load_model_with_spinner)
             st.session_state["sentinel_result"] = result
-            if model_error:
-                st.warning(f"ตัวตรวจ SPLIT ยังเปิดไม่ได้ แต่ยังแสดงข้อมูลไฟล์และ Content Credentials ได้ ({model_error})")
             st.success("ตรวจเสร็จแล้ว")
         except Exception as exc:
             st.error(f"ตรวจคลิปไม่สำเร็จ: {exc}")
@@ -338,7 +370,25 @@ if result:
     split = result["ai_video_signal"]
     credentials = result["content_credentials"]
     if split.get("score") is None:
-        st.warning("ยังไม่ได้คะแนนตรวจภาพจาก SPLIT; ดูข้อมูลไฟล์และประวัติด้านล่างได้")
+        status = split.get("status")
+        video_counts = result.get("video", {})
+        decoded_count = video_counts.get("sampled_frames", 0)
+        requested_count = video_counts.get("sampled_frames_requested", 0)
+        if status == "insufficient_frames":
+            minimum = split.get("minimum_frames_required", 3)
+            st.warning(
+                f"คำนวณสัญญาณ SPLIT ไม่ได้: อ่านเฟรมสำเร็จ {decoded_count} จาก {requested_count} เฟรม; "
+                f"ต้องมีอย่างน้อย {minimum} เฟรม"
+            )
+        elif status == "model_unavailable":
+            st.warning("คำนวณสัญญาณ SPLIT ไม่ได้ เพราะโหลดโมเดลไม่สำเร็จ")
+        elif status == "inference_failed":
+            st.warning("คำนวณสัญญาณ SPLIT ไม่สำเร็จระหว่างประมวลผลโมเดล")
+        else:
+            st.warning("ไม่มีคะแนนสัญญาณ SPLIT สำหรับคลิปนี้")
+        if split.get("error"):
+            st.caption(f"รายละเอียด: {split['error']}")
+        st.caption("สถานะนี้บอกข้อจำกัดในการคำนวณสัญญาณภาพ ไม่ได้ตัดสินว่าคลิปจริงหรือถูกดัดแปลง")
     else:
         st.metric("คะแนนสัญญาณภาพจาก SPLIT", f"{split['score']:.6g}")
         st.caption(split["interpretation"])
@@ -359,7 +409,7 @@ if result:
         actions = credentials.get("actions") or []
         if actions:
             st.write("**กิจกรรมที่บันทึกไว้:**")
-            st.dataframe(actions, use_container_width=True, hide_index=True)
+            st.dataframe(actions, width="stretch", hide_index=True)
         if credentials.get("validation_status"):
             st.json(credentials["validation_status"])
 
@@ -379,19 +429,19 @@ if result:
             "ความคมเฉลี่ย": video["sharpness_mean"],
             "SHA-256": result["sha256"],
         })
-    st.dataframe(result["sampled_frames"], use_container_width=True, hide_index=True)
+    st.dataframe(result["sampled_frames"], width="stretch", hide_index=True)
     st.download_button(
         "ดาวน์โหลดรายงาน JSON",
         data=json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"),
         file_name="sentinel_analysis.json",
         mime="application/json",
-        use_container_width=True,
+        width="stretch",
     )
     st.download_button(
         "ดาวน์โหลดตารางภาพตัวอย่าง CSV",
         data=_csv_bytes(result),
         file_name="sentinel_sampled_frames.csv",
         mime="text/csv",
-        use_container_width=True,
+        width="stretch",
     )
     st.caption("SENTINEL เป็นเครื่องมือคัดกรองเบื้องต้น คะแนนไม่ใช่หลักฐานยืนยันว่าไฟล์จริงหรือปลอม")

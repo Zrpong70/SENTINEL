@@ -1,4 +1,4 @@
-streamlit>=1.40,<2
+streamlit>=1.49,<2
 opencv-python-headless>=4.10,<5
 numpy>=1.26,<3
 torch>=2.6
