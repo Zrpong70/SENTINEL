@@ -122,6 +122,12 @@ def _ai_generation_signal(features: np.ndarray, head: dict | None) -> dict:
     logit = float(np.dot(normalized, coefficients) + intercept)
     score = float(1.0 / (1.0 + np.exp(-np.clip(logit, -60.0, 60.0))))
     flagged = score >= threshold
+    calibration = head.get("calibration") or {}
+    calibrated_ai_percent = None
+    if calibration.get("domain") == "original_benchmark" and "slope" in calibration and "intercept" in calibration:
+        calibrated_ai_percent = float(
+            100.0 / (1.0 + np.exp(-np.clip(float(calibration["slope"]) * score + float(calibration["intercept"]), -60.0, 60.0)))
+        )
     return {
         "status": "ai_signal_detected" if flagged else "no_strong_ai_signal",
         "label": (
@@ -129,8 +135,11 @@ def _ai_generation_signal(features: np.ndarray, head: dict | None) -> dict:
             if flagged else "ยังไม่พบสัญญาณ AI เด่นจากโมเดลนี้"
         ),
         "signal_score": round(score, 6),
+        "ai_generated_percent": round(calibrated_ai_percent, 1) if calibrated_ai_percent is not None else None,
+        "real_video_percent": round(100.0 - calibrated_ai_percent, 1) if calibrated_ai_percent is not None else None,
         "threshold": threshold,
         "score_is_probability": False,
+        "percent_is_benchmark_estimate": calibrated_ai_percent is not None,
         "model": head.get("model_name"),
         "validation": head.get("validation"),
         "reason": (
@@ -461,7 +470,7 @@ uploaded = st.file_uploader(
 )
 
 with st.expander("ขอบเขตของผลตรวจ"):
-    st.write("ตัวคัดกรอง AI ประเมินเฉพาะวิดีโอที่สร้างด้วย AI ทั้งคลิป; คะแนนเป็นสัญญาณ ไม่ใช่ข้อพิสูจน์หรือความน่าจะเป็นที่ปรับเทียบแล้ว")
+    st.write("เปอร์เซ็นต์เป็นค่าประมาณที่ปรับเทียบกับ benchmark ซึ่งมีคลิป AI/จริงใกล้เคียง 50/50; ไม่ใช่อัตราในประชากรจริงหรือข้อพิสูจน์")
     st.write("การทดสอบข้ามผู้สร้างพบ AI 44% ในคลิปต้นฉบับ และ 32% ในสำเนา Messenger ที่เป้าหมายแจ้งคลิปจริงผิด 5%; โมเดลจึงพลาด AI จำนวนมาก")
     st.write("ยังตรวจการตัดต่อทั่วไปหรือการแก้บางส่วนด้วย AI ไม่ได้")
     st.write("การไม่พบ Content Credentials ไม่ได้แปลว่าไฟล์ไม่เคยถูกแก้ไข")
@@ -524,6 +533,11 @@ if result:
         st.info(generation.get("label", "ยังประเมินไม่ได้"))
         if generation.get("reason"):
             st.caption(generation["reason"])
+    if generation.get("ai_generated_percent") is not None:
+        ai_pct = generation["ai_generated_percent"]
+        real_pct = generation["real_video_percent"]
+        st.metric("ประมาณการจากสัญญาณโมเดล", f"AI ทั้งคลิป {ai_pct:.1f}% · คลิปจริง {real_pct:.1f}%")
+        st.caption("เปอร์เซ็นต์เทียบชุด benchmark สาธารณะ; ไม่ยืนยันว่าวิดีโอนี้จริงหรือสร้างด้วย AI และไม่ครอบคลุมการตัดต่อทั่วไป/การแก้บางส่วน")
 
     st.subheader("มีการแก้บางส่วนด้วย AI หรือไม่")
     st.info("ยังตรวจจับการแก้เฉพาะบางส่วนด้วย AI ไม่ได้ โมเดลปัจจุบันประเมินเฉพาะวิดีโอที่สร้างด้วย AI ทั้งคลิป")

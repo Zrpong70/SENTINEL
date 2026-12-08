@@ -266,6 +266,29 @@ class SentinelPipelineTests(unittest.TestCase):
         self.assertEqual(low["status"], "no_strong_ai_signal")
         self.assertIn("ไม่ได้ยืนยันว่าวิดีโอถ่ายจริง", low["reason"])
 
+    def test_ai_generation_signal_returns_benchmark_conditioned_percentages(self):
+        head = {
+            "feature_dimension": 2,
+            "scaler_mean": [0.0, 0.0],
+            "scaler_scale": [1.0, 1.0],
+            "coefficients": [1.0, 1.0],
+            "intercept": 0.0,
+            "threshold": 0.8,
+            "model_name": "test head",
+            "calibration": {
+                "domain": "original_benchmark",
+                "slope": 4.0,
+                "intercept": -2.0,
+            },
+        }
+
+        result = app._ai_generation_signal(np.array([0.0, 0.0]), head)
+
+        self.assertEqual(result["ai_generated_percent"], 50.0)
+        self.assertEqual(result["real_video_percent"], 50.0)
+        self.assertTrue(result["percent_is_benchmark_estimate"])
+        self.assertFalse(result["score_is_probability"])
+
     def test_ai_generation_signal_reports_incompatible_feature_extractor(self):
         result = app._ai_generation_signal(np.zeros(3, dtype=np.float32), {"feature_dimension": 4})
         self.assertEqual(result["status"], "model_incompatible")
