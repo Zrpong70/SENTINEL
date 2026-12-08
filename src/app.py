@@ -303,72 +303,63 @@ def _csv_bytes(result: dict) -> bytes:
 
 st.markdown("""
 <style>
-.block-container {max-width: 1040px; padding: 1.1rem 1rem 3rem;}
-[data-testid="stMetric"] {border: 1px solid rgba(128,128,128,.25); border-radius: 14px; padding: 12px;}
-[data-testid="stVerticalBlockBorderWrapper"] {border-radius: 16px;}
-div[data-testid="stAlert"] {border-radius: 14px;}
+.block-container {max-width: 900px; padding: 2rem 1.25rem 3rem;}
+h1 {font-size: 2rem !important; margin-bottom: .25rem;}
 @media (max-width: 640px) {
-  .block-container {padding: .8rem .7rem 2rem;}
+  .block-container {padding: 1.25rem .8rem 2rem;}
   h1 {font-size: 1.7rem !important;}
 }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("🛡️ SENTINEL")
-st.caption("ตรวจสัญญาณการสร้างหรือแก้ไขวิดีโอด้วย AI · รุ่นทดลอง")
-st.info(
-    "อัปโหลดคลิปเดียว ระบบจะตรวจข้อมูลไฟล์ ประวัติ Content Credentials (ถ้ามี) "
-    "และสัญญาณภาพจาก 16 ช่วงทั่วคลิป โดยไม่ตรวจใบหน้าคน"
-)
-with st.expander("ผลนี้บอกอะไรได้บ้าง?"):
-    st.write(
-        "SPLIT ช่วยคัดกรองรูปแบบภาพที่อาจเกี่ยวข้องกับวิดีโอ AI แต่ไม่ได้ตรวจจับการตัดต่อทุกชนิด "
-        "และคะแนนยังไม่ได้ปรับเทียบกับคลิปทั่วไป ส่วน Content Credentials แสดงเฉพาะประวัติที่มีการบันทึกและเซ็นกำกับไว้ "
-        "การไม่พบข้อมูลไม่ใช่หลักฐานว่าไม่เคยแก้ไข"
-    )
-    st.write(
-        "คลิปถูกประมวลผลบนเซิร์ฟเวอร์ชั่วคราว ไม่บันทึกวิดีโอหรือรายงานลง Supabase "
-        "และลบไฟล์ชั่วคราวหลังตรวจเสร็จ กรุณาใช้คลิปที่คุณมีสิทธิ์วิเคราะห์"
-    )
-    st.markdown(
-        "วิธีตรวจภาพ: [SPLIT](https://github.com/mldljyh/SPLIT) · "
-        "[Content Credentials / C2PA](https://spec.c2pa.org/specifications/specifications/2.5/specs/ContentCredentials.html)"
-    )
+st.title("SENTINEL")
+st.caption("ตรวจข้อมูลวิดีโอและสัญญาณภาพเบื้องต้น")
+st.write("เลือกคลิปเพื่อเริ่มตรวจ")
+st.caption("MP4, MOV, AVI, MKV หรือ WebM · ไม่เกิน 100 MB · ยาวไม่เกิน 5 นาที")
+st.caption("วิดีโอประมวลผลบนเซิร์ฟเวอร์ชั่วคราวและลบหลังตรวจ")
 
 uploaded = st.file_uploader(
-    "เลือกไฟล์วิดีโอ",
+    "วิดีโอ",
     type=["mp4", "mov", "avi", "mkv", "webm"],
     max_upload_size=100,
+    label_visibility="collapsed",
 )
+
+with st.expander("ขอบเขตของผลตรวจ"):
+    st.write("คะแนน SPLIT เป็นคะแนนดิบ ไม่ใช่เปอร์เซ็นต์หรือโอกาสที่วิดีโอจะถูกสร้างหรือแก้ไขด้วย AI")
+    st.write("ระบบตรวจรูปแบบภาพ ไม่ตรวจใบหน้า เสียง หรือการซิงก์ปาก และยังไม่ได้ปรับเกณฑ์กับคลิปทั่วไป")
+    st.write("การไม่พบ Content Credentials ไม่ได้แปลว่าไฟล์ไม่เคยถูกแก้ไข")
+
 if uploaded is not None:
     data = uploaded.getvalue()
     st.write(f"**ไฟล์:** {uploaded.name} · {format_file_size(len(data))}")
     if len(data) > MAX_UPLOAD_BYTES:
         st.error("ไฟล์ใหญ่เกิน 100 MB")
-    elif st.button("เริ่มตรวจคลิป", type="primary", width="stretch"):
+    elif st.button("เริ่มตรวจ", type="primary", width="stretch"):
         st.session_state.pop("sentinel_result", None)
 
         def load_model_with_spinner():
-            with st.spinner("กำลังเตรียมตัวตรวจภาพครั้งแรก..."):
+            with st.spinner("กำลังเตรียมโมเดลครั้งแรก..."):
                 return load_split_detector()
 
         try:
-            with st.spinner("กำลังอ่านข้อมูลคลิป ตรวจประวัติไฟล์ และวิเคราะห์ภาพตัวอย่าง..."):
+            with st.spinner("กำลังตรวจวิดีโอ..."):
                 result = analyze_video(data, uploaded.name, model_loader=load_model_with_spinner)
             st.session_state["sentinel_result"] = result
-            st.success("ตรวจเสร็จแล้ว")
         except Exception as exc:
-            st.error(f"ตรวจคลิปไม่สำเร็จ: {exc}")
+            st.error(f"ตรวจวิดีโอไม่สำเร็จ: {exc}")
 
 result = st.session_state.get("sentinel_result")
 if result and result.get("version") != APP_VERSION:
-    st.info("รายงานเดิมมาจากรุ่นก่อน กรุณากดเริ่มตรวจคลิปอีกครั้ง")
+    st.info("รายงานเดิมมาจากรุ่นก่อน กรุณาตรวจอีกครั้ง")
     result = None
 
 if result:
-    st.subheader("สรุปผล")
+    st.divider()
+    st.header("ผลตรวจ")
     split = result["ai_video_signal"]
     credentials = result["content_credentials"]
+
     if split.get("score") is None:
         status = split.get("status")
         video_counts = result.get("video", {})
@@ -376,72 +367,92 @@ if result:
         requested_count = video_counts.get("sampled_frames_requested", 0)
         if status == "insufficient_frames":
             minimum = split.get("minimum_frames_required", 3)
-            st.warning(
-                f"คำนวณสัญญาณ SPLIT ไม่ได้: อ่านเฟรมสำเร็จ {decoded_count} จาก {requested_count} เฟรม; "
-                f"ต้องมีอย่างน้อย {minimum} เฟรม"
-            )
+            st.warning(f"อ่านเฟรมได้ {decoded_count} จาก {requested_count}; ต้องมีอย่างน้อย {minimum} เฟรมเพื่อคำนวณคะแนน")
         elif status == "model_unavailable":
-            st.warning("คำนวณสัญญาณ SPLIT ไม่ได้ เพราะโหลดโมเดลไม่สำเร็จ")
+            st.warning("โหลดโมเดลไม่สำเร็จ จึงยังคำนวณคะแนนภาพไม่ได้")
         elif status == "inference_failed":
-            st.warning("คำนวณสัญญาณ SPLIT ไม่สำเร็จระหว่างประมวลผลโมเดล")
+            st.warning("โมเดลหยุดทำงานระหว่างคำนวณคะแนนภาพ")
         else:
-            st.warning("ไม่มีคะแนนสัญญาณ SPLIT สำหรับคลิปนี้")
+            st.warning("ไม่มีคะแนนภาพสำหรับคลิปนี้")
         if split.get("error"):
-            st.caption(f"รายละเอียด: {split['error']}")
-        st.caption("สถานะนี้บอกข้อจำกัดในการคำนวณสัญญาณภาพ ไม่ได้ตัดสินว่าคลิปจริงหรือถูกดัดแปลง")
+            with st.expander("รายละเอียดข้อผิดพลาด"):
+                st.code(split["error"])
     else:
-        st.metric("คะแนนสัญญาณภาพจาก SPLIT", f"{split['score']:.6g}")
-        st.caption(split["interpretation"])
-
-    credential_status = {
-        "found": "พบประวัติ Content Credentials",
-        "found_with_notes": "พบประวัติ แต่มีข้อสังเกตจากการตรวจ",
-        "not_found": "ไม่พบ Content Credentials ในไฟล์",
-        "unavailable": "ตรวจประวัติไฟล์ไม่ได้",
-    }.get(credentials["status"], "ยังสรุปประวัติไฟล์ไม่ได้")
-    with st.container(border=True):
-        st.markdown(f"### 🧾 {credential_status}")
-        st.write(credentials["note"])
-        if credentials.get("claim_generator"):
-            st.write(f"**เครื่องมือที่ระบุ:** {credentials['claim_generator']}")
-        if credentials.get("title"):
-            st.write(f"**ชื่อรายการ:** {credentials['title']}")
-        actions = credentials.get("actions") or []
-        if actions:
-            st.write("**กิจกรรมที่บันทึกไว้:**")
-            st.dataframe(actions, width="stretch", hide_index=True)
-        if credentials.get("validation_status"):
-            st.json(credentials["validation_status"])
+        st.metric("คะแนนภาพ (SPLIT)", f"{split['score']:.6g}")
+        st.caption("คะแนนดิบ ยังไม่ใช่เปอร์เซ็นต์หรือความน่าจะเป็น และใช้ตัดสินคลิปเพียงลำพังไม่ได้")
 
     video = result["video"]
     duration = video.get("duration_seconds_estimated")
+    st.subheader("ข้อมูลคลิป")
     c1, c2, c3 = st.columns(3)
     c1.metric("ความยาว", f"{duration:.1f} วินาที" if duration is not None else "ไม่ทราบ")
-    c2.metric("ขนาดภาพ", f"{video['width']} × {video['height']}")
-    c3.metric("เฟรมที่ตรวจ", f"{video['sampled_frames']} ช่วง")
+    c2.metric("ความละเอียด", f"{video['width']} × {video['height']}")
+    c3.metric("เฟรมที่อ่านได้", f"{video['sampled_frames']} จาก {video['sampled_frames_requested']}")
 
-    with st.expander("ข้อมูลไฟล์และค่า SHA-256"):
+    st.subheader("ประวัติไฟล์")
+    credential_status = {
+        "found": "พบ Content Credentials",
+        "found_with_notes": "พบ Content Credentials แต่มีข้อสังเกต",
+        "not_found": "ไม่พบ Content Credentials",
+        "unavailable": "อ่าน Content Credentials ไม่ได้",
+    }.get(credentials["status"], "ยังตรวจ Content Credentials ไม่ได้")
+    credential_note = {
+        "found": "ข้อมูลนี้บอกประวัติที่มีการบันทึกและเซ็นกำกับไว้ แต่ไม่ได้ยืนยันว่าเนื้อหาในคลิปเป็นความจริง",
+        "found_with_notes": "ข้อมูลมีข้อสังเกตจากการตรวจลายเซ็น จึงควรอ่านรายละเอียดก่อนใช้ประกอบการพิจารณา",
+        "not_found": "การไม่พบข้อมูลนี้ไม่ได้ยืนยันว่าไฟล์ไม่เคยถูกแก้ไข",
+        "unavailable": "ตัวอ่านข้อมูลนี้ทำงานไม่สำเร็จ จึงยังสรุปประวัติไฟล์ไม่ได้",
+    }.get(credentials["status"], credentials.get("note", ""))
+    st.write(credential_status)
+    st.caption(credential_note)
+    if credentials.get("claim_generator"):
+        st.write(f"โปรแกรมที่บันทึก: {credentials['claim_generator']}")
+    if credentials.get("title"):
+        st.write(f"ชื่อรายการ: {credentials['title']}")
+    if credentials.get("actions"):
+        with st.expander("กิจกรรมที่บันทึกไว้"):
+            st.dataframe(credentials["actions"], width="stretch", hide_index=True)
+    if credentials.get("validation_status"):
+        with st.expander("รายละเอียดการตรวจลายเซ็น"):
+            st.json(credentials["validation_status"])
+
+    with st.expander("ข้อมูลทางเทคนิคและ SHA-256"):
         st.json({
             "FPS": video["fps_reported_by_container"],
             "จำนวนเฟรมตามไฟล์": video["frame_count_reported_by_container"],
             "codec": video["codec_fourcc_reported_by_opencv"],
-            "ค่าแสงเฉลี่ย": video["brightness_mean_0_255"],
+            "ขนาดไฟล์": format_file_size(result["file_size_bytes"]),
+            "แสงเฉลี่ย": video["brightness_mean_0_255"],
             "ความคมเฉลี่ย": video["sharpness_mean"],
             "SHA-256": result["sha256"],
         })
-    st.dataframe(result["sampled_frames"], width="stretch", hide_index=True)
-    st.download_button(
-        "ดาวน์โหลดรายงาน JSON",
-        data=json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"),
-        file_name="sentinel_analysis.json",
-        mime="application/json",
-        width="stretch",
-    )
-    st.download_button(
-        "ดาวน์โหลดตารางภาพตัวอย่าง CSV",
-        data=_csv_bytes(result),
-        file_name="sentinel_sampled_frames.csv",
-        mime="text/csv",
-        width="stretch",
-    )
-    st.caption("SENTINEL เป็นเครื่องมือคัดกรองเบื้องต้น คะแนนไม่ใช่หลักฐานยืนยันว่าไฟล์จริงหรือปลอม")
+
+    frame_rows = [
+        {
+            "เฟรม": row.get("frame_index"),
+            "เวลา (วินาที)": row.get("time_seconds"),
+            "สถานะ": "อ่านได้" if row.get("read_status") == "ok" else "อ่านไม่ได้",
+            "แสงเฉลี่ย": row.get("brightness_mean_0_255"),
+            "ความคมชัด": row.get("sharpness_laplacian_variance"),
+        }
+        for row in result["sampled_frames"]
+    ]
+    st.subheader("เฟรมที่สุ่มอ่าน")
+    st.dataframe(frame_rows, width="stretch", hide_index=True)
+
+    download_json, download_csv = st.columns(2)
+    with download_json:
+        st.download_button(
+            "ดาวน์โหลด JSON",
+            data=json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name="sentinel_analysis.json",
+            mime="application/json",
+            width="stretch",
+        )
+    with download_csv:
+        st.download_button(
+            "ดาวน์โหลด CSV",
+            data=_csv_bytes(result),
+            file_name="sentinel_sampled_frames.csv",
+            mime="text/csv",
+            width="stretch",
+        )
