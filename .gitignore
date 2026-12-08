@@ -12,6 +12,7 @@ data/*
 !data/.gitkeep
 models/*
 !models/.gitkeep
+!models/ai_generated_video_head.json
 
 # OS / editor
 .DS_Store

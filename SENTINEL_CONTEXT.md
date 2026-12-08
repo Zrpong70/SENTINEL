@@ -14,11 +14,11 @@ Build a practical local prototype that analyzes short video media that may be ma
 - Start with short videos; use pretrained detector(s), do not train a large model from scratch.
 - Use a local Streamlit interface, OpenCV for video processing, and PyTorch when a compatible model is selected.
 - The laptop has an RTX 4060 Laptop GPU with 8 GB VRAM and 16 GB RAM; CPU model is currently unknown.
-- Current repository version: Alpha 0.6. It samples up to 16 frames, reports metadata and SHA-256, computes a raw SPLIT-style signal from pretrained MobileNetV3 features without face analysis, optionally reads C2PA Content Credentials, and exports JSON/CSV.
-- Alpha 0.6 does not produce a REAL/FAKE or authenticity decision, calibrated probability, ESCS scores, or Supabase history. `model_unavailable`, `insufficient_frames`, and `inference_failed` describe analysis availability only.
+- Current repository version: Alpha 0.7. It samples up to 16 frames, reports metadata and SHA-256, calculates a raw SPLIT signal, screens for fully AI-generated videos with a compact MobileNetV3 head, optionally reads C2PA Content Credentials, and exports JSON/CSV.
+- The AI head is a triage signal, not a verdict or calibrated probability. Grouped cross-validation on the 201-video public split achieved AUROC 0.817 on originals and 0.807 on messenger copies. At the nested low-false-positive operating point it detected 43.6% of AI originals and 31.7% of copies. It does not cover general edits, partial AI edits, face swaps, or unseen domains. C2PA editing records are reported separately; missing credentials remain inconclusive.
 - The model score and TTR/LSMI signals have not been calibrated or validated on a labeled SENTINEL dataset. Do not infer authenticity from a low score or from metadata, brightness, or sharpness.
 - The app processes uploads on its server, deletes the temporary video file, and retains the result in the current Streamlit session unless downloaded.
-- `AI_HANDOFF.md` and `docs/TEST_PLAN_ALPHA.md` should reflect this Alpha 0.6 scope; older Alpha 0.1–0.5 descriptions are historical, not the current implementation.
+- `AI_HANDOFF.md` and `docs/TEST_PLAN_ALPHA.md` should reflect the Alpha 0.7 scope; older Alpha 0.1–0.6 descriptions are historical, not the current implementation.
 - Never claim authenticity or deepfake status from metadata, brightness, or sharpness alone.
 - Select a model only after checking its source, license, model weights, input assumptions, and reproducibility.
 

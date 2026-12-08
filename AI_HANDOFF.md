@@ -3,11 +3,11 @@
 You are helping develop the SENTINEL school research project. Read `SENTINEL_CONTEXT.md` first.
 
 ## Current state
-The repository is Alpha 0.6. `src/app.py` is a Streamlit video screening prototype that reads metadata, samples up to 16 frames, computes SHA-256, reports basic brightness/sharpness, calculates a raw SPLIT-style signal with pretrained MobileNetV3 features, inspects C2PA when available, and exports JSON/CSV.
+The repository is Alpha 0.7. `src/app.py` is a Streamlit video screening prototype that reads metadata, samples up to 16 frames, computes SHA-256, reports basic brightness/sharpness, calculates the raw SPLIT signal, screens for fully AI-generated videos with a compact MobileNetV3 head, inspects C2PA when available, and exports JSON/CSV.
 
-It does not produce an authenticity/manipulation decision, calibrated probability, ESCS result, or Supabase history. A missing SPLIT score is an analysis limitation, not evidence that a clip is authentic or manipulated. Its status is `model_unavailable`, `insufficient_frames`, or `inference_failed`.
+The AI head is a triage signal, not a calibrated probability or proof. On a public 201-video benchmark, grouped cross-validation produced AUROC 0.817 on originals and 0.807 on messenger copies. At a nested operating point targeting 5% false positives, it detected 43.6% of AI originals and 31.7% of copies. It does not detect partial AI edits, face swaps, or general editing. A low score does not establish authenticity. C2PA editing history is reported separately; missing credentials are inconclusive. There is no ESCS result or Supabase history.
 
-There are currently no automated tests in `tests/`; the directory is a placeholder. Treat the test plan as planned work, not completed validation.
+The `tests/` folder contains automated pipeline tests. The real pretrained-model smoke test is opt-in with `SENTINEL_RUN_PRETRAINED_MODEL_TEST=1`.
 
 ## Rules for your work
 1. Do not claim a model or feature exists unless the code and tests confirm it.
@@ -20,4 +20,4 @@ There are currently no automated tests in `tests/`; the directory is a placehold
 8. Preserve privacy: do not upload private media or commit datasets to GitHub.
 
 ## Immediate next task
-Validate the Alpha 0.6 pipeline and the SPLIT-style implementation against the official method, then add tests for frame sampling, status reporting, C2PA handling, exports, and temporary-file cleanup. Do not add decision thresholds or claim detector accuracy without labeled, permissioned evaluation.
+Continue collecting permissioned labeled footage for partial AI edits and general edits. Re-evaluate the AI head on an independent/private holdout before widening its scope or describing its output as a verdict.

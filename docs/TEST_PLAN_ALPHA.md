@@ -1,30 +1,44 @@
-# SENTINEL Alpha 0.6 — Test Plan
+# SENTINEL Alpha 0.7 — Test Plan and Results
 
-## วัตถุประสงค์
-ตรวจสอบว่าแอปเปิดได้ อ่านวิดีโอที่รองรับได้ แสดง metadata/ค่าตัวอย่าง สร้างสถานะ SPLIT พร้อมเหตุผล และส่งออกรายงาน JSON/CSV ได้ถูกต้อง
+## Scope
 
-## ขอบเขต
-Alpha 0.6 แสดง raw SPLIT-style signal ที่ยังไม่ได้ calibration; ห้ามประเมินหรือกล่าวอ้าง Accuracy/Precision/Recall จนกว่าจะทดสอบกับวิดีโอที่ได้รับอนุญาตและมี ground truth
+Verify video decoding, the raw SPLIT signal, the separate AI-generation triage head, C2PA history reporting, JSON/CSV output, and temporary-file cleanup. The AI head screens fully generated videos only. It is not a general edit, partial AI edit, face-swap, or authenticity detector.
 
-## ขั้นตอนทดสอบ
-1. เปิดแอปด้วย `run_windows.bat`
-2. ทดสอบวิดีโอที่มีสิทธิ์ใช้และเล่นได้ตามปกติ พร้อมตรวจ metadata, SHA-256 และจำนวนเฟรมที่อ่านได้
-3. ตรวจ JSON ว่าระบุสถานะ `scored` และ `sampled_frames_requested`/`sampled_frame_failures` ถูกต้อง
-4. ทดสอบกรณีโหลดโมเดลไม่ได้, inference ล้มเหลว และวิดีโอที่มีเฟรมที่อ่านได้ต่ำกว่า 3; ตรวจว่ารายงานแยกสาเหตุและไม่แสดงเป็นผลจริง/ปลอม
-5. ดาวน์โหลด JSON/CSV แล้วตรวจค่าเฟรม สถานะ และการอ่านไฟล์ด้วยเครื่องมือมาตรฐาน
-6. ทดลองไฟล์เสียหายและไฟล์เกินข้อจำกัด เพื่อดูข้อความผิดพลาดและการลบไฟล์ชั่วคราว
+## Automated checks
 
-## ตารางบันทึกผล
-| Test ID | File (anonymous ID) | Expected | Actual | Pass/Fail | Notes |
-|---|---|---|---|---|---|
-| A01 | sample_01 | อ่านวิดีโอและแสดง metadata ได้ | | | |
-| A02 | sample_02 | ส่งออก JSON/CSV พร้อมสถานะ SPLIT ได้ | | | |
-| A03 | sample_03 | เฟรมสำเร็จน้อยกว่า 3 แล้วรายงาน `insufficient_frames` | | | |
-| A04 | sample_04 | โมเดลเปิดไม่ได้แล้วรายงาน `model_unavailable` | | | |
-| A05 | sample_05 | inference ผิดพลาดแล้วรายงาน `inference_failed` | | | |
-| A06 | invalid_01 | แจ้งข้อผิดพลาดและลบไฟล์ชั่วคราว | | | |
+Run the fast pipeline tests:
 
-## ข้อควรระวัง
-- ใช้ไฟล์ที่ตนเองมีสิทธิ์ใช้หรือชุดข้อมูลที่อนุญาต
-- อย่า commit วิดีโอ ใบหน้า หรือเสียงของบุคคลลง GitHub
-- อย่าแปลค่า brightness/sharpness เป็นผลจริง/ปลอม
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Run the opt-in real pretrained MobileNet smoke test:
+
+```powershell
+$env:SENTINEL_RUN_PRETRAINED_MODEL_TEST = "1"
+python -m unittest discover -s tests -p test_app_pipeline.py -v
+```
+
+## Recorded results (2026-12-08)
+
+- Automated pipeline suite: 12 tests passed, 1 pretrained smoke test skipped by default.
+- Pretrained MobileNet smoke: all 13 tests passed when enabled.
+- Public AI-video benchmark: 201 original clips (101 AI, 100 real) and 201 Messenger copies; no decoding or inference errors.
+- Grouped nested cross-validation: original AUROC 0.817 (95% bootstrap interval 0.758–0.871), Messenger AUROC 0.807 (0.747–0.863).
+- At the nested threshold targeting 5% false-positive rate, recall was 43.6% on originals and 31.7% on Messenger copies. This is useful only as triage and misses most AI clips.
+- User-provided camera-original sample: processed locally, below the AI-signal threshold, and labeled by the user as not edited. This single sample is a smoke check, not part of benchmark results.
+
+## Manual checks to repeat before a release
+
+1. Start the app with `run_windows.bat` and upload a video you are allowed to use.
+2. Confirm that editing history, fully AI-generated signal, and partial-AI-edit limitation appear as separate findings.
+3. Confirm that missing Content Credentials says the edit status is inconclusive.
+4. Download JSON/CSV and confirm scores and statuses serialize without NaN values.
+5. Try a damaged file and a file over the size/duration limits; confirm readable errors and temporary-file removal.
+6. Re-run on labeled edited and partial-AI clips before claiming those tasks are supported.
+
+## Data handling
+
+- Do not commit the benchmark videos or private user clips.
+- Per-file training data license, author, and source attribution is in `model-training-data-attribution.csv`.
+- No user video is sent to a third-party detector by this application.

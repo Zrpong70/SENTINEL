@@ -192,6 +192,7 @@ class SentinelPipelineTests(unittest.TestCase):
         self.assertEqual(signal["status"], "scored")
         self.assertEqual(signal["frames_scored"], 4)
         self.assertTrue(np.isfinite(signal["score"]))
+        self.assertEqual(result["ai_video_signal"]["ai_generation_signal"]["status"], "model_incompatible")
         json_payload = json.dumps(result, allow_nan=False)
         self.assertIn('"status": "scored"', json_payload)
         csv_rows = list(csv.DictReader(io.StringIO(app._csv_bytes(result).decode("utf-8-sig"))))
@@ -211,8 +212,64 @@ class SentinelPipelineTests(unittest.TestCase):
         self.assertEqual(recorded["status"], "recorded_edit")
         self.assertEqual(recorded["label"], "พบประวัติการแก้ไข")
         self.assertEqual(missing["status"], "inconclusive")
-        self.assertIn("คะแนนภาพ SPLIT ใช้ตัดสิน", missing["reason"])
+        self.assertIn("ไม่ได้แปลว่าไม่เคยแก้ไข", missing["reason"])
         self.assertEqual(unverified["status"], "unverified_edit_record")
+
+    def test_c2pa_manifest_not_found_is_not_reported_as_reader_failure(self):
+        class FakeContext:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class FakeReader:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def __enter__(self):
+                raise RuntimeError("ManifestNotFound: no JUMBF data found")
+
+            def __exit__(self, *_args):
+                return False
+
+        fake_c2pa = types.SimpleNamespace(
+            Settings=types.SimpleNamespace(from_dict=lambda _value: object()),
+            Context=FakeContext,
+            Reader=FakeReader,
+        )
+        with patch.dict(sys.modules, {"c2pa": fake_c2pa}):
+            result = app._inspect_c2pa("sample.mp4")
+
+        self.assertEqual(result["status"], "not_found")
+        self.assertIsNone(result["error"])
+
+    def test_ai_generation_signal_uses_a_non_probability_score(self):
+        head = {
+            "feature_dimension": 2,
+            "scaler_mean": [0.0, 0.0],
+            "scaler_scale": [1.0, 1.0],
+            "coefficients": [1.0, 1.0],
+            "intercept": 0.0,
+            "threshold": 0.8,
+            "model_name": "test head",
+        }
+
+        flagged = app._ai_generation_signal(np.array([1.0, 1.0]), head)
+        low = app._ai_generation_signal(np.array([-1.0, -1.0]), head)
+
+        self.assertEqual(flagged["status"], "ai_signal_detected")
+        self.assertFalse(flagged["score_is_probability"])
+        self.assertEqual(low["status"], "no_strong_ai_signal")
+        self.assertIn("ไม่ได้ยืนยันว่าวิดีโอถ่ายจริง", low["reason"])
+
+    def test_ai_generation_signal_reports_incompatible_feature_extractor(self):
+        result = app._ai_generation_signal(np.zeros(3, dtype=np.float32), {"feature_dimension": 4})
+        self.assertEqual(result["status"], "model_incompatible")
+        self.assertIsNone(result["signal_score"])
 
     def test_temporary_video_file_is_deleted_after_success(self):
         created_paths = []

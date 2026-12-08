@@ -13,11 +13,12 @@ import numpy as np
 import streamlit as st
 
 APP_NAME = "SENTINEL"
-APP_VERSION = "Alpha 0.6 — AI video signals"
+APP_VERSION = "Alpha 0.7 — AI video triage"
 SAMPLE_COUNT = 16
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_VIDEO_DURATION_SECONDS = 5 * 60
 MODEL_NAME = "SPLIT · MobileNetV3-Large (training-free scoring)"
+AI_HEAD_PATH = Path(__file__).resolve().parents[1] / "models" / "ai_generated_video_head.json"
 C2PA_EDIT_ACTIONS = {
     "c2pa.addedText",
     "c2pa.adjustedColor",
@@ -77,6 +78,69 @@ def load_split_detector():
     return model
 
 
+@st.cache_resource(show_spinner=False)
+def load_ai_generation_head() -> dict | None:
+    try:
+        return json.loads(AI_HEAD_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _ai_generation_signal(features: np.ndarray, head: dict | None) -> dict:
+    if not head:
+        return {
+            "status": "model_unavailable",
+            "label": "ยังประเมินวิดีโอที่สร้างด้วย AI ไม่ได้",
+            "signal_score": None,
+        }
+    expected = int(head.get("feature_dimension", 0))
+    if features.size != expected:
+        return {
+            "status": "model_incompatible",
+            "label": "โมเดลวิเคราะห์สัญญาณ AI ใช้กับคุณลักษณะภาพชุดนี้ไม่ได้",
+            "signal_score": None,
+        }
+    try:
+        mean = np.asarray(head["scaler_mean"], dtype=np.float64)
+        scale = np.asarray(head["scaler_scale"], dtype=np.float64)
+        coefficients = np.asarray(head["coefficients"], dtype=np.float64)
+        intercept = float(head["intercept"])
+        threshold = float(head["threshold"])
+    except (KeyError, TypeError, ValueError):
+        return {
+            "status": "model_invalid",
+            "label": "ไฟล์กำหนดค่าโมเดล AI ไม่สมบูรณ์",
+            "signal_score": None,
+        }
+    if any(values.size != expected for values in (mean, scale, coefficients)):
+        return {
+            "status": "model_invalid",
+            "label": "ไฟล์กำหนดค่าโมเดล AI ไม่สมบูรณ์",
+            "signal_score": None,
+        }
+    normalized = (features.astype(np.float64, copy=False) - mean) / np.where(scale == 0, 1.0, scale)
+    logit = float(np.dot(normalized, coefficients) + intercept)
+    score = float(1.0 / (1.0 + np.exp(-np.clip(logit, -60.0, 60.0))))
+    flagged = score >= threshold
+    return {
+        "status": "ai_signal_detected" if flagged else "no_strong_ai_signal",
+        "label": (
+            "พบสัญญาณที่สอดคล้องกับวิดีโอที่สร้างด้วย AI"
+            if flagged else "ยังไม่พบสัญญาณ AI เด่นจากโมเดลนี้"
+        ),
+        "signal_score": round(score, 6),
+        "threshold": threshold,
+        "score_is_probability": False,
+        "model": head.get("model_name"),
+        "validation": head.get("validation"),
+        "reason": (
+            "คะแนนเกินเกณฑ์คัดกรองที่ประเมินจากชุดสาธารณะแบบแยกผู้สร้าง; เป็นสัญญาณให้ตรวจต่อ ไม่ใช่ข้อพิสูจน์"
+            if flagged else "คะแนนต่ำกว่าเกณฑ์คัดกรอง; โมเดลพลาดวิดีโอ AI ได้ และผลนี้ไม่ได้ยืนยันว่าวิดีโอถ่ายจริง"
+        ),
+        "scope": "คัดกรองวิดีโอที่สร้างด้วย AI ทั้งคลิปเทียบกับวิดีโอจริง; ไม่ตรวจการแก้ด้วย AI บางส่วน",
+    }
+
+
 def _split_score(model, frames_rgb: list[np.ndarray]) -> dict:
     if len(frames_rgb) < 3:
         return {
@@ -108,6 +172,15 @@ def _split_score(model, frames_rgb: list[np.ndarray]) -> dict:
         feature_maps = model(tensor)
         if isinstance(feature_maps, (list, tuple)):
             feature_maps = feature_maps[-1]
+        pooled = feature_maps.mean(dim=(-1, -2))
+        spatial_spread = feature_maps.std(dim=(-1, -2))
+        head_features = torch.cat((
+            pooled.mean(dim=0),
+            spatial_spread.mean(dim=0),
+            pooled.std(dim=0),
+            torch.abs(pooled[1:] - pooled[:-1]).mean(dim=0),
+        )).cpu().numpy()
+        ai_generation = _ai_generation_signal(head_features, load_ai_generation_head())
         # The last MobileNet feature map is converted to patch tokens [time, patches, channels].
         patches = feature_maps.permute(0, 2, 3, 1).reshape(feature_maps.shape[0], -1, feature_maps.shape[1])
 
@@ -137,6 +210,7 @@ def _split_score(model, frames_rgb: list[np.ndarray]) -> dict:
         "spatial_motion_incoherence": float(lsmi.cpu().item()),
         "frames_scored": int(patches.shape[0]),
         "patch_grid": grid,
+        "ai_generation_signal": ai_generation,
     }
 
 
@@ -176,7 +250,15 @@ def _inspect_c2pa(path: str) -> dict:
     except Exception as exc:
         message = str(exc).strip()
         lowered = message.lower()
-        absent = any(term in lowered for term in ("no manifest", "manifest not found", "no c2pa", "not a c2pa"))
+        absent = any(term in lowered for term in (
+            "no manifest",
+            "manifest not found",
+            "manifestnotfound",
+            "manifest_not_found",
+            "no jumbf data",
+            "no c2pa",
+            "not a c2pa",
+        ))
         return {
             "status": "not_found" if absent else "unavailable",
             "active_manifest": None,
@@ -216,7 +298,7 @@ def _assess_editing(credentials: dict) -> dict:
     return {
         "status": "inconclusive",
         "label": "ยังยืนยันไม่ได้",
-        "reason": "ไม่พบประวัติการแก้ไขที่ยืนยันได้; คะแนนภาพ SPLIT ใช้ตัดสินว่าคลิปถูกตัดต่อหรือไม่ไม่ได้",
+        "reason": "ไม่พบประวัติ Content Credentials ที่ยืนยันได้; การไม่มีประวัตินี้ไม่ได้แปลว่าไม่เคยแก้ไข",
         "actions": [],
     }
 
@@ -325,7 +407,7 @@ def analyze_video(
             "ai_video_signal": {
                 "model": MODEL_NAME,
                 **split_result,
-                "interpretation": "คะแนนดิบของสัญญาณภาพ ไม่ใช่เปอร์เซ็นต์หรือความน่าจะเป็น; รุ่นนี้ยังไม่ได้ปรับเกณฑ์ให้เหมาะกับคลิปทั่วไป",
+                "interpretation": "คะแนน SPLIT เป็นคะแนนดิบ ไม่ใช่เปอร์เซ็นต์หรือความน่าจะเป็น; ผลคัดกรอง AI แสดงแยกต่างหาก",
                 "scope": "ตรวจรูปแบบภาพและความต่อเนื่องระหว่างเฟรม ไม่วิเคราะห์ใบหน้า",
             },
             "content_credentials": credentials,
@@ -379,8 +461,9 @@ uploaded = st.file_uploader(
 )
 
 with st.expander("ขอบเขตของผลตรวจ"):
-    st.write("คะแนน SPLIT เป็นคะแนนดิบ ไม่ใช่เปอร์เซ็นต์หรือโอกาสที่วิดีโอจะถูกสร้างหรือแก้ไขด้วย AI")
-    st.write("ระบบตรวจรูปแบบภาพ ไม่ตรวจใบหน้า เสียง หรือการซิงก์ปาก และยังไม่ได้ปรับเกณฑ์กับคลิปทั่วไป")
+    st.write("ตัวคัดกรอง AI ประเมินเฉพาะวิดีโอที่สร้างด้วย AI ทั้งคลิป; คะแนนเป็นสัญญาณ ไม่ใช่ข้อพิสูจน์หรือความน่าจะเป็นที่ปรับเทียบแล้ว")
+    st.write("การทดสอบข้ามผู้สร้างพบ AI 44% ในคลิปต้นฉบับ และ 32% ในสำเนา Messenger ที่เป้าหมายแจ้งคลิปจริงผิด 5%; โมเดลจึงพลาด AI จำนวนมาก")
+    st.write("ยังตรวจการตัดต่อทั่วไปหรือการแก้บางส่วนด้วย AI ไม่ได้")
     st.write("การไม่พบ Content Credentials ไม่ได้แปลว่าไฟล์ไม่เคยถูกแก้ไข")
 
 if uploaded is not None:
@@ -411,7 +494,7 @@ if result:
     st.divider()
     st.header("ผลตรวจ")
     editing = result.get("editing_assessment") or _assess_editing(result.get("content_credentials", {}))
-    st.subheader("มีประวัติการตัดต่อหรือไม่")
+    st.subheader("มีหลักฐานประวัติการแก้ไขหรือไม่")
     if editing["status"] == "recorded_edit":
         st.warning(editing["label"])
         st.caption(editing["reason"])
@@ -424,6 +507,44 @@ if result:
 
     split = result["ai_video_signal"]
     credentials = result["content_credentials"]
+
+    st.subheader("วิดีโอนี้สร้างด้วย AI หรือไม่")
+    generation = split.get("ai_generation_signal") or {
+        "status": "model_unavailable",
+        "label": "ยังประเมินวิดีโอที่สร้างด้วย AI ไม่ได้",
+        "reason": "ไม่มีผลจากตัวจำแนก AI",
+    }
+    if generation.get("status") == "ai_signal_detected":
+        st.warning(generation["label"])
+        st.caption(generation.get("reason", ""))
+    elif generation.get("status") == "no_strong_ai_signal":
+        st.info(generation["label"])
+        st.caption(generation.get("reason", ""))
+    else:
+        st.info(generation.get("label", "ยังประเมินไม่ได้"))
+        if generation.get("reason"):
+            st.caption(generation["reason"])
+
+    st.subheader("มีการแก้บางส่วนด้วย AI หรือไม่")
+    st.info("ยังตรวจจับการแก้เฉพาะบางส่วนด้วย AI ไม่ได้ โมเดลปัจจุบันประเมินเฉพาะวิดีโอที่สร้างด้วย AI ทั้งคลิป")
+    validation = generation.get("validation")
+    if validation:
+        with st.expander("ประสิทธิภาพและขอบเขตของโมเดล AI"):
+            st.write(
+                f"ทดสอบแบบแยกผู้สร้างกับวิดีโอสาธารณะ {validation['videos']} คลิป "
+                f"(AI {validation['ai_generated']} / จริง {validation['real']})"
+            )
+            st.write(
+                f"ต้นฉบับ: AUROC {validation['original_auc']:.2f}; "
+                f"พบ AI {validation['original_ai_recall_at_nested_5pct_target_fpr']:.0%}; "
+                f"แจ้งคลิปจริงผิด {validation['original_observed_real_false_positive_rate']:.0%}"
+            )
+            st.write(
+                f"สำเนา Messenger: AUROC {validation['messenger_auc']:.2f}; "
+                f"พบ AI {validation['messenger_ai_recall_at_nested_5pct_target_fpr']:.0%}; "
+                f"แจ้งคลิปจริงผิด {validation['messenger_observed_real_false_positive_rate']:.0%}"
+            )
+            st.caption(validation["caveat"])
 
     if split.get("score") is None:
         status = split.get("status")
