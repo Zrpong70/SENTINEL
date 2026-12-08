@@ -286,6 +286,7 @@ class SentinelPipelineTests(unittest.TestCase):
 
         self.assertEqual(result["ai_generated_percent"], 50.0)
         self.assertEqual(result["real_video_percent"], 50.0)
+        self.assertEqual(result["threshold_ai_percent"], 76.9)
         self.assertTrue(result["percent_is_benchmark_estimate"])
         self.assertFalse(result["score_is_probability"])
 

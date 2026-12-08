@@ -124,9 +124,15 @@ def _ai_generation_signal(features: np.ndarray, head: dict | None) -> dict:
     flagged = score >= threshold
     calibration = head.get("calibration") or {}
     calibrated_ai_percent = None
+    calibrated_threshold_ai_percent = None
     if calibration.get("domain") == "original_benchmark" and "slope" in calibration and "intercept" in calibration:
+        calibration_slope = float(calibration["slope"])
+        calibration_intercept = float(calibration["intercept"])
         calibrated_ai_percent = float(
-            100.0 / (1.0 + np.exp(-np.clip(float(calibration["slope"]) * score + float(calibration["intercept"]), -60.0, 60.0)))
+            100.0 / (1.0 + np.exp(-np.clip(calibration_slope * score + calibration_intercept, -60.0, 60.0)))
+        )
+        calibrated_threshold_ai_percent = float(
+            100.0 / (1.0 + np.exp(-np.clip(calibration_slope * threshold + calibration_intercept, -60.0, 60.0)))
         )
     return {
         "status": "ai_signal_detected" if flagged else "no_strong_ai_signal",
@@ -138,6 +144,7 @@ def _ai_generation_signal(features: np.ndarray, head: dict | None) -> dict:
         "ai_generated_percent": round(calibrated_ai_percent, 1) if calibrated_ai_percent is not None else None,
         "real_video_percent": round(100.0 - calibrated_ai_percent, 1) if calibrated_ai_percent is not None else None,
         "threshold": threshold,
+        "threshold_ai_percent": round(calibrated_threshold_ai_percent, 1) if calibrated_threshold_ai_percent is not None else None,
         "score_is_probability": False,
         "percent_is_benchmark_estimate": calibrated_ai_percent is not None,
         "model": head.get("model_name"),
@@ -536,8 +543,18 @@ if result:
     if generation.get("ai_generated_percent") is not None:
         ai_pct = generation["ai_generated_percent"]
         real_pct = generation["real_video_percent"]
-        st.metric("ประมาณการจากสัญญาณโมเดล", f"AI ทั้งคลิป {ai_pct:.1f}% · คลิปจริง {real_pct:.1f}%")
-        st.caption("เปอร์เซ็นต์เทียบชุด benchmark สาธารณะ; ไม่ยืนยันว่าวิดีโอนี้จริงหรือสร้างด้วย AI และไม่ครอบคลุมการตัดต่อทั่วไป/การแก้บางส่วน")
+        ai_column, real_column = st.columns(2)
+        ai_column.metric("แนวโน้ม AI สร้างทั้งคลิป", f"{ai_pct:.1f}%")
+        real_column.metric("แนวโน้มคลิปจริง", f"{real_pct:.1f}%")
+        threshold_score = generation.get("threshold")
+        threshold_ai_pct = generation.get("threshold_ai_percent")
+        if threshold_score is not None and threshold_ai_pct is not None:
+            st.caption(
+                f"เกณฑ์พบสัญญาณ AI เด่น: คะแนนดิบ ≥ {threshold_score:.3f} "
+                f"(ประมาณ {threshold_ai_pct:.1f}% บน benchmark). ต่ำกว่าเกณฑ์หมายถึงยังไม่พบสัญญาณเด่น "
+                "ไม่ใช่การยืนยันว่าเป็นคลิปจริง."
+            )
+        st.caption("เปอร์เซ็นต์เทียบชุด benchmark สาธารณะ; ไม่ใช่ความน่าจะเป็นจริงในทุกบริบท และไม่ครอบคลุมการตัดต่อทั่วไปหรือการแก้ AI บางช่วง")
 
     st.subheader("มีการแก้บางส่วนด้วย AI หรือไม่")
     st.info("ยังตรวจจับการแก้เฉพาะบางส่วนด้วย AI ไม่ได้ โมเดลปัจจุบันประเมินเฉพาะวิดีโอที่สร้างด้วย AI ทั้งคลิป")
